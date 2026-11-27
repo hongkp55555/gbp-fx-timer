@@ -13,8 +13,10 @@
 
 [단기 반등] 25점 — "바닥을 찍고 돌아섰나?"
   반등 확인            (25)  '저점에서 두 번 연속 오르면 산다'를 다듬은 항목.
-                           6시간 이동평균이 ① 2시간 연속 상승 ② 24시간 평균 위로 전환
-                           ③ 48시간 저점 대비 0.05~0.6% 반등. 최근 저점이 30일 범위 아래쪽이 아니면 감점.
+                           6시간 이동평균의 ① 최근 2시간 기울기 ② 24시간 평균 대비 위치
+                           ③ 48시간 저점 대비 반등폭(0.15~0.6% 최적). 최근 저점이 30일 범위 아래쪽이 아니면 감점.
+                           하위 항목은 모두 연속 함수이고, 최근 6시간 평균을 쓴다.
+                           (환율이 0.1원 움직였다고 점수가 몇 점씩 튀지 않게 하기 위함)
 
 배점은 2024~2026년 시간 단위 데이터로 여러 조합(RSI, 모멘텀 포함)을 비교해 정했다.
 - 어떤 조합도 60일 뒤 환율을 예측하지 못했다 (상관 ≈ 0). 장기 가치는 '가격 수준'을 알려 주는 맥락 지표다.
@@ -30,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 HOUR = 3600
 DAY = 24 * HOUR
 KST = timezone(timedelta(hours=9))
+REV_SMOOTH_HOURS = 6  # 반등 확인 점수를 최근 몇 시간 평균으로 낼지
 
 GROUPS = [
     ("long", "장기 가치 · 1년", ["pct_1y", "ma200"]),
@@ -100,6 +103,7 @@ class Scorer:
         self.w = cfg["weights"]
         self.ema6 = ema(ps, 6)
         self.ema24 = ema(ps, 24)
+        self._rev_cache: dict[int, dict] = {}
 
         # 일별 종가와 각 시점이 속한 날짜 인덱스
         self.day_of: list[int] = []
@@ -120,6 +124,47 @@ class Scorer:
     def ready(self, i: int) -> bool:
         # 최소 30일치 일별 데이터가 있어야 점수를 낸다
         return i >= 30 and self.day_of[i] >= 30
+
+    def _reversal(self, i: int) -> dict:
+        """반등 확인 원점수(0~1). 경계에서 점수가 툭 튀지 않도록 모든 하위 항목을 연속 함수로 계산한다.
+
+        a) 기울기: 6시간 EMA 의 최근 2시간 변화율. -0.01% 이하 0 → +0.04% 이상 1
+        b) 전환:   6시간 EMA 와 24시간 EMA 의 차이. -0.05% 이하 0 → +0.05% 이상 1
+        c) 반등폭: 48시간 저점 대비. 0% 0.3 → 0.15% 1 → 0.6% 1 → 1.2% 0 (늦게 따라 사지 않도록)
+        최근 48시간 저점이 30일 범위 아래쪽이 아니면 최대 20%까지 깎는다.
+        """
+        if i in self._rev_cache:
+            return self._rev_cache[i]
+        ps, cur = self.ps, self.ps[i]
+        e6, e24 = self.ema6, self.ema24
+        slope = (e6[i] - e6[max(0, i - 2)]) / e6[max(0, i - 2)] * 100
+        a = clip((slope + 0.01) / 0.05)
+        gap = (e6[i] - e24[i]) / e24[i] * 100
+        b = clip((gap + 0.05) / 0.10)
+        k = self._start(i, 2 * DAY)
+        low48 = min(ps[k : i + 1])
+        bounce = (cur - low48) / low48 * 100
+        if bounce <= 0.15:
+            c = 0.3 + 0.7 * bounce / 0.15
+        elif bounce <= 0.6:
+            c = 1.0
+        else:
+            c = clip((1.2 - bounce) / 0.6)
+        j = self._start(i, 30 * DAY)
+        win = ps[j : i + 1]
+        hi30, lo30 = max(win), min(win)
+        rng = hi30 - lo30
+        low_pos = (hi30 - low48) / rng if rng > 0 else 0.5
+        gate = 0.2 + 0.8 * clip((low_pos - 0.4) / 0.3)
+        out = {
+            "frac": gate * (a + b + c) / 3,
+            "low48": low48,
+            "bounce": bounce,
+            "slope_word": "상승 중" if a >= 0.7 else ("하락 중" if a <= 0.2 else "횡보"),
+            "cross_word": "추세 전환" if b >= 0.7 else ("전환 전" if b <= 0.3 else "전환 직전"),
+        }
+        self._rev_cache[i] = out
+        return out
 
     def _prior(self, d: int, n: int) -> list[float]:
         """오늘(d) 이전 n-1 일의 종가."""
@@ -166,38 +211,18 @@ class Scorer:
         frac["bollinger"] = clip((0.8 - pct_b) / 0.8)
         info["bollinger"] = f"%B {pct_b:.2f} (0 = 하단 밴드, 1 = 상단 밴드)"
 
-        # ---- 단기: 반등 확인
-        e6, e24 = self.ema6, self.ema24
-        rising2 = i >= 2 and e6[i] > e6[i - 1] > e6[i - 2]
-        rising1 = i >= 1 and e6[i] > e6[i - 1]
-        a = 1.0 if rising2 else (0.4 if rising1 else 0.0)
-        if e6[i] >= e24[i]:
-            bb = 1.0
-        elif rising1 and (e24[i] - e6[i]) / e24[i] < 0.0005:
-            bb = 0.5
-        else:
-            bb = 0.0
-        k = self._start(i, 2 * DAY)
-        low48 = min(ps[k : i + 1])
-        bounce = (cur - low48) / low48 * 100
-        if bounce < 0.05:
-            c = 0.3
-        elif bounce <= 0.6:
-            c = 1.0
-        elif bounce < 1.2:
-            c = (1.2 - bounce) / 0.6
-        else:
-            c = 0.0
-        low_pos = (hi30 - low48) / rng if rng > 0 else 0.5
-        gate = 0.2 + 0.8 * clip((low_pos - 0.4) / 0.3)
-        frac["reversal"] = gate * (a + bb + c) / 3
+        # ---- 단기: 반등 확인 (최근 6시간 평균으로 부드럽게)
+        rev_now = self._reversal(i)
+        hist = [self._reversal(k2)["frac"] for k2 in range(max(0, i - REV_SMOOTH_HOURS + 1), i + 1)]
+        frac["reversal"] = sum(hist) / len(hist)
         info["reversal"] = " · ".join(
             [
-                "상승 지속" if rising2 else ("상승 시작" if rising1 else "하락/횡보 중"),
-                "추세 전환" if bb == 1.0 else ("전환 직전" if bb else "전환 전"),
-                f"48h 저점 대비 +{bounce:.2f}%",
+                rev_now["slope_word"],
+                rev_now["cross_word"],
+                f"48h 저점 대비 +{rev_now['bounce']:.2f}%",
             ]
-        )
+        ) + f" (최근 {len(hist)}시간 평균)"
+        low48, bounce = rev_now["low48"], rev_now["bounce"]
 
         pts = {key: w.get(key, 0) * frac[key] for key in frac}
         total = round(sum(pts.values()), 1)
