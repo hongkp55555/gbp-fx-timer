@@ -71,6 +71,65 @@
     $("meta").innerHTML = `시세 기준 <b>${fmtTime(D.latest.t)}</b> · 업데이트 ${fmtTime(gen)} (한국시간)${stale}<br>누적 데이터 ${D.data_points.toLocaleString()}시간 · 알림 기준 ${D.threshold}점`;
   }
 
+  // ---------------------------------------------------------------- 토스 환전 계산
+  // 토스는 환율을 공개 API로 주지 않아 하나은행 매매기준율 + 송금 스프레드로 추정 (fx/notify.py toss_rate 와 같은 식)
+  const TC = Object.assign({ preferential_pct: 50, fallback_spread_pct: 1.0, gbp_amount: 1000, krw_amount: 1000000 }, D.toss || {});
+  let pref = TC.preferential_pct;
+  const parseNum = (s) => { const n = parseFloat(String(s).replace(/[^\d.]/g, "")); return isFinite(n) ? n : 0; };
+  const won = (v) => Math.round(v).toLocaleString("ko-KR");
+
+  function tossRate(p) {
+    const h = D.hana;
+    let base, spread, src;
+    if (h && h.base && h.send) { base = h.base; spread = h.send - h.base; src = "하나은행 매매기준율과 송금 스프레드"; }
+    else { base = D.latest.rate; spread = base * TC.fallback_spread_pct / 100; src = `시장 중간값과 기본 스프레드 ${TC.fallback_spread_pct}%`; }
+    return { base, spread, src, rate: base + spread * (1 - p / 100) };
+  }
+
+  function renderConvert() {
+    const r = tossRate(pref);
+    const gbp = parseNum($("cv-gbp").value), krw = parseNum($("cv-krw").value);
+    const st = D.score.stats;
+    const lowRate = r.rate * st.lo30 / D.latest.rate;  // 30일 최저가였다면 (같은 스프레드 가정)
+    const cash = D.hana && D.hana.cash_buy;
+
+    $("cv-gbp-out").innerHTML = `${won(gbp * r.rate)}<span class="unit">원</span>`;
+    const gNotes = [];
+    if (cash) gNotes.push(`하나은행 현찰보다 <b class="down-good">${won(gbp * (cash - r.rate))}원</b> 덜 듦`);
+    gNotes.push(`30일 최저가였다면 ${won(gbp * lowRate)}원 (${won(gbp * (r.rate - lowRate))}원 차이)`);
+    $("cv-gbp-note").innerHTML = gNotes.join("<br>");
+
+    $("cv-krw-out").innerHTML = `£${fmt(krw / r.rate)}`;
+    const kNotes = [];
+    if (cash) kNotes.push(`하나은행 현찰보다 <b class="down-good">£${fmt(krw / r.rate - krw / cash)}</b> 더 받음`);
+    kNotes.push(`30일 최저가였다면 £${fmt(krw / lowRate)} (£${fmt(krw / lowRate - krw / r.rate)} 차이)`);
+    $("cv-krw-note").innerHTML = kNotes.join("<br>");
+
+    $("cv-foot").innerHTML =
+      `적용 환율 <b>${fmt(r.rate)}원</b> = 매매기준율 ${fmt(r.base)} + 스프레드 ${fmt(r.spread)} × (1 − 우대 ${pref}%). ` +
+      `토스는 환율을 공개하지 않아 ${r.src}로 추정했습니다. 토스뱅크 외화통장은 GBP 환율 우대 100%(환전 수수료 무료)를 안내하고 있으니, 실제 금액은 앱에서 확인하세요.`;
+    $("pref").querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.pref === pref));
+  }
+
+  function initConvert() {
+    const g = $("cv-gbp"), k = $("cv-krw");
+    g.value = TC.gbp_amount.toLocaleString("ko-KR");
+    k.value = TC.krw_amount.toLocaleString("ko-KR");
+    const reformat = (inp, dec) => {
+      const n = parseNum(inp.value);
+      inp.value = n ? n.toLocaleString("ko-KR", { maximumFractionDigits: dec }) : "";
+    };
+    g.addEventListener("input", renderConvert);
+    k.addEventListener("input", renderConvert);
+    g.addEventListener("blur", () => reformat(g, 2));
+    k.addEventListener("blur", () => reformat(k, 0));
+    $("pref").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      pref = +b.dataset.pref; renderConvert();
+    });
+    renderConvert();
+  }
+
   function renderBreakdown() {
     $("breakdown").innerHTML = D.score.components.map((c) => `
       <div>
@@ -354,6 +413,7 @@
 
   // ---------------------------------------------------------------- init
   renderHero();
+  initConvert();
   renderBreakdown();
   renderBacktest();
   renderCharts();

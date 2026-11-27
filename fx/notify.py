@@ -48,6 +48,23 @@ class SignalGate:
         return fire
 
 
+def toss_rate(snapshot: dict, preferential_pct: float | None = None) -> dict:
+    """토스 환전 적용 환율 추정.
+
+    토스는 환율을 공개 API로 제공하지 않으므로, 하나은행 매매기준율과 송금(전신환) 스프레드를
+    기준으로 '매매기준율 + 스프레드 × (1 - 우대율)' 로 계산한다. (대시보드 app.js 와 같은 식)
+    """
+    cfg = snapshot.get("toss", {})
+    pref = cfg.get("preferential_pct", 50) if preferential_pct is None else preferential_pct
+    hana = snapshot.get("hana") or {}
+    if hana.get("base") and hana.get("send"):
+        base, spread = hana["base"], hana["send"] - hana["base"]
+    else:
+        base = snapshot["latest"]["rate"]
+        spread = base * cfg.get("fallback_spread_pct", 1.0) / 100
+    return {"base": base, "spread": spread, "pref": pref, "rate": base + spread * (1 - pref / 100)}
+
+
 def _body(snapshot: dict) -> tuple[str, str]:
     s = snapshot["score"]
     rate = snapshot["latest"]["rate"]
@@ -65,6 +82,13 @@ def _body(snapshot: dict) -> tuple[str, str]:
             f"<p style='margin:4px 0;color:#444'>하나은행 현찰 살 때 <b>{hana['cash_buy']:,.2f}원</b>"
             f" · 송금 보낼 때 <b>{hana['send']:,.2f}원</b></p>"
         )
+    tr = toss_rate(snapshot)
+    tc = snapshot.get("toss", {})
+    gbp, krw = tc.get("gbp_amount", 1000), tc.get("krw_amount", 1000000)
+    hana_line += (
+        f"<p style='margin:4px 0;color:#444'>토스 (우대 {tr['pref']:.0f}%, 추정) "
+        f"<b>£{gbp:,} = {gbp * tr['rate']:,.0f}원</b> · <b>{krw:,}원 = £{krw / tr['rate']:,.2f}</b></p>"
+    )
     link = f"<p><a href='{url}'>대시보드에서 그래프 보기 →</a></p>" if url else ""
     html = f"""
 <div style="font-family:'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:560px">

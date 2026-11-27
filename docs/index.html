@@ -45,6 +45,29 @@
           <div class="range-bar" id="range-bar"></div>
         </div>
       </div>
+
+      <div class="convert" aria-labelledby="cv-title">
+        <div class="cv-head">
+          <p class="eyebrow" id="cv-title">토스에서 지금 환전하면 <span class="muted">· 추정</span></p>
+          <div class="seg" id="pref" role="group" aria-label="환율 우대율">
+            <button data-pref="50">우대 50%</button>
+            <button data-pref="100">우대 100%</button>
+          </div>
+        </div>
+        <div class="cv-grid">
+          <div class="cv-box">
+            <label class="cv-in">£ <input id="cv-gbp" inputmode="decimal" autocomplete="off" aria-label="살 파운드 금액"> 를 사려면</label>
+            <p class="cv-out" id="cv-gbp-out"></p>
+            <p class="cv-note" id="cv-gbp-note"></p>
+          </div>
+          <div class="cv-box">
+            <label class="cv-in"><input id="cv-krw" inputmode="numeric" autocomplete="off" aria-label="환전할 원화 금액"> 원으로 사면</label>
+            <p class="cv-out" id="cv-krw-out"></p>
+            <p class="cv-note" id="cv-krw-note"></p>
+          </div>
+        </div>
+        <p class="cv-foot" id="cv-foot"></p>
+      </div>
     </section>
 
     <section class="card" aria-labelledby="chart-title">

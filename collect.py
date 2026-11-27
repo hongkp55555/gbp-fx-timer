@@ -112,6 +112,7 @@ def build_snapshot(cfg: dict, rates: dict[int, float], hana_now: dict | None) ->
         "signals": signals,
         "data_points": len(ts),
         "first_t": ts[0],
+        "toss": cfg.get("toss", {}),
     }
 
 

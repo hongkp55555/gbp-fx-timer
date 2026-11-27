@@ -10,6 +10,13 @@
   "value_window_days": 20,
   "chart_days": 120,
 
+  "toss": {
+    "preferential_pct": 50,
+    "fallback_spread_pct": 1.0,
+    "gbp_amount": 1000,
+    "krw_amount": 1000000
+  },
+
   "weights": {
     "position": 40,
     "value": 30,
