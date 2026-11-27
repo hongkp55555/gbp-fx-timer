@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GBP 환전 타이밍</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>£</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <div>
+        <h1>GBP 환전 타이밍</h1>
+        <p class="sub">원화로 파운드를 살 때, 지금이 좋은 때인지 100점 만점으로 알려드립니다</p>
+      </div>
+      <div class="meta" id="meta"></div>
+    </header>
+
+    <section class="hero card" aria-labelledby="score-label">
+      <div class="hero-score">
+        <p class="eyebrow" id="score-label">현재 환전 점수</p>
+        <div class="score-line">
+          <span class="score-num" id="score-num">–</span>
+          <span class="score-max">/ 100</span>
+        </div>
+        <p class="grade" id="grade"></p>
+        <div class="gauge" id="gauge" role="img"></div>
+        <p class="advice" id="advice"></p>
+      </div>
+      <div class="hero-side">
+        <div class="tile">
+          <p class="tile-label">현재 시세 (중간값)</p>
+          <p class="tile-value" id="rate"></p>
+          <p class="tile-delta" id="rate-delta"></p>
+        </div>
+        <div class="tile">
+          <p class="tile-label">하나은행 현찰 살 때</p>
+          <p class="tile-value" id="cash-buy">–</p>
+          <p class="tile-note" id="send">–</p>
+        </div>
+        <div class="tile">
+          <p class="tile-label">최근 30일 범위</p>
+          <p class="tile-value small" id="range30"></p>
+          <div class="range-bar" id="range-bar"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="chart-title">
+      <div class="card-head">
+        <div>
+          <h2 id="chart-title">GBP/KRW 환율 추이</h2>
+          <p class="card-sub">1시간마다 자동 수집 · 초록 점은 점수가 알림 기준을 넘은 매수 신호</p>
+        </div>
+        <div class="controls">
+          <div class="seg" role="group" aria-label="기간" id="ranges">
+            <button data-days="7">7일</button>
+            <button data-days="30" class="on">30일</button>
+            <button data-days="90">90일</button>
+            <button data-days="0">전체</button>
+          </div>
+          <label class="toggle"><input type="checkbox" id="show-hana"> 하나은행 현찰가</label>
+        </div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="charts" id="charts">
+        <div id="price-chart" class="chart"></div>
+        <p class="chart-cap">환전 점수 <span class="muted">— 기준선 이상이면 메일 알림</span></p>
+        <div id="score-chart" class="chart"></div>
+        <div class="tooltip" id="tooltip" hidden></div>
+      </div>
+    </section>
+
+    <section class="grid2">
+      <div class="card" aria-labelledby="bd-title">
+        <h2 id="bd-title">점수 구성</h2>
+        <p class="card-sub">세 가지 항목을 더해 100점이 됩니다</p>
+        <div id="breakdown" class="breakdown"></div>
+      </div>
+      <div class="card" aria-labelledby="how-title">
+        <h2 id="how-title">점수 읽는 법</h2>
+        <ul class="levels" id="levels"></ul>
+        <details class="how">
+          <summary>계산 방식 자세히</summary>
+          <p><b>가격 위치</b> — 최근 30일 최고가~최저가 사이에서 지금 환율이 얼마나 아래쪽인지. 30일 최저가면 만점입니다.</p>
+          <p><b>평소 대비 저렴함</b> — 최근 20일 평균보다 통계적으로 얼마나 싼지(Z-score). 평균보다 2σ 낮으면 만점입니다.</p>
+          <p><b>반등 확인</b> — "저점에서 두 번 연속 오르면 산다"는 아이디어를 다듬은 항목입니다. 시간 단위 시세는 잡음이 커서 6시간 지수이동평균으로 판단합니다: ① 2시간 연속 상승, ② 6시간 평균이 24시간 평균 위로 전환, ③ 48시간 저점 대비 0.05~0.6% 반등. 최근 저점이 30일 범위의 아래쪽이 아니면 감점합니다. 떨어지는 칼날을 잡지 않으면서, 너무 늦게 따라 사지도 않게 하려는 장치입니다.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="bt-title" id="bt-card" hidden>
+      <h2 id="bt-title">전략 검증 — 과거 데이터로 돌려본 결과</h2>
+      <p class="card-sub" id="bt-sub"></p>
+      <div class="table-wrap">
+        <table class="bt" id="bt-table">
+          <thead><tr><th>전략</th><th class="num">그 달 평균 대비</th><th class="num">평균보다 싸게 산 달</th><th class="num">£1,000 환전 시 절약</th><th class="num">가장 나빴던 달</th><th class="num">신호가 나온 달</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="foot-note" id="bt-note"></p>
+    </section>
+
+    <footer class="foot">
+      시세 출처: Yahoo Finance (GBPKRW=X, 시간 단위 중간값) · 네이버 금융 (하나은행 고시환율).
+      점수는 과거 시세 패턴에 근거한 참고 지표이며 앞으로의 환율을 보장하지 않습니다.
+    </footer>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="backtest.js" onerror="window.FX_BACKTEST=null"></script>
+  <script src="app.js"></script>
+</body>
+</html>

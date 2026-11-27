@@ -1,0 +1,18 @@
+{
+  "pair": "GBPKRW",
+  "yahoo_symbol": "GBPKRW=X",
+  "naver_code": "FX_GBPKRW",
+
+  "alert_threshold": 80,
+  "alert_rearm_below": 60,
+
+  "position_window_days": 30,
+  "value_window_days": 20,
+  "chart_days": 120,
+
+  "weights": {
+    "position": 40,
+    "value": 30,
+    "reversal": 30
+  }
+}
