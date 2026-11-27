@@ -48,21 +48,48 @@ class SignalGate:
         return fire
 
 
-def toss_rate(snapshot: dict, preferential_pct: float | None = None) -> dict:
-    """토스 환전 적용 환율 추정.
+def uk_offset_hours(ts: int) -> int:
+    """영국 시차(UTC+0 GMT / UTC+1 BST). 3월 마지막 일요일 01:00 UTC ~ 10월 마지막 일요일 01:00 UTC 가 BST."""
+    y = datetime.fromtimestamp(ts, timezone.utc).year
+
+    def last_sunday(month: int) -> datetime:
+        d = datetime(y, month + 1, 1, 1, tzinfo=timezone.utc) - timedelta(days=1)
+        return d - timedelta(days=(d.weekday() + 1) % 7)
+
+    start, end = last_sunday(3), last_sunday(10)
+    return 1 if start.timestamp() <= ts < end.timestamp() else 0
+
+
+def dual_time(ts: int) -> str:
+    """'11/27 23:00 (한국) · 14:00 GMT (영국)'"""
+    k = datetime.fromtimestamp(ts, KST)
+    off = uk_offset_hours(ts)
+    u = datetime.fromtimestamp(ts, timezone(timedelta(hours=off)))
+    day = "" if u.date() == k.date() else f"{u.month}/{u.day} "
+    return f"{k.month}/{k.day} {k:%H:%M} (한국) · {day}{u:%H:%M} {'BST' if off else 'GMT'} (영국)"
+
+
+def toss_rates(snapshot: dict) -> dict:
+    """토스 적용 환율 추정 — 환전(외화통장)과 해외송금을 따로 계산.
 
     토스는 환율을 공개 API로 제공하지 않으므로, 하나은행 매매기준율과 송금(전신환) 스프레드를
     기준으로 '매매기준율 + 스프레드 × (1 - 우대율)' 로 계산한다. (대시보드 app.js 와 같은 식)
     """
     cfg = snapshot.get("toss", {})
-    pref = cfg.get("preferential_pct", 50) if preferential_pct is None else preferential_pct
     hana = snapshot.get("hana") or {}
     if hana.get("base") and hana.get("send"):
         base, spread = hana["base"], hana["send"] - hana["base"]
     else:
         base = snapshot["latest"]["rate"]
         spread = base * cfg.get("fallback_spread_pct", 1.0) / 100
-    return {"base": base, "spread": spread, "pref": pref, "rate": base + spread * (1 - pref / 100)}
+    ex = cfg.get("exchange_pref_pct", 100)
+    rm = cfg.get("remit_pref_pct", 50)
+    return {
+        "base": base,
+        "spread": spread,
+        "exchange": {"pref": ex, "rate": base + spread * (1 - ex / 100)},
+        "remit": {"pref": rm, "rate": base + spread * (1 - rm / 100)},
+    }
 
 
 def _body(snapshot: dict) -> tuple[str, str]:
@@ -82,13 +109,15 @@ def _body(snapshot: dict) -> tuple[str, str]:
             f"<p style='margin:4px 0;color:#444'>하나은행 현찰 살 때 <b>{hana['cash_buy']:,.2f}원</b>"
             f" · 송금 보낼 때 <b>{hana['send']:,.2f}원</b></p>"
         )
-    tr = toss_rate(snapshot)
+    tr = toss_rates(snapshot)
     tc = snapshot.get("toss", {})
     gbp, krw = tc.get("gbp_amount", 1000), tc.get("krw_amount", 1000000)
-    hana_line += (
-        f"<p style='margin:4px 0;color:#444'>토스 (우대 {tr['pref']:.0f}%, 추정) "
-        f"<b>£{gbp:,} = {gbp * tr['rate']:,.0f}원</b> · <b>{krw:,}원 = £{krw / tr['rate']:,.2f}</b></p>"
-    )
+    for key, name in (("exchange", "토스 환전"), ("remit", "토스 송금")):
+        r = tr[key]
+        hana_line += (
+            f"<p style='margin:4px 0;color:#444'>{name} (우대 {r['pref']:.0f}%, 추정) "
+            f"<b>£{gbp:,} = {gbp * r['rate']:,.0f}원</b> · <b>{krw:,}원 = £{krw / r['rate']:,.2f}</b></p>"
+        )
     link = f"<p><a href='{url}'>대시보드에서 그래프 보기 →</a></p>" if url else ""
     html = f"""
 <div style="font-family:'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:560px">
@@ -96,6 +125,7 @@ def _body(snapshot: dict) -> tuple[str, str]:
   <h1 style="margin:4px 0 0;font-size:44px">{s['total']:.0f}<span style="font-size:20px;color:#888"> / 100</span></h1>
   <p style="margin:2px 0 12px;font-size:18px"><b>{s['label']}</b></p>
   <p style="margin:4px 0">현재 시세 <b>1 GBP = {rate:,.2f}원</b></p>
+  <p style="margin:4px 0;color:#888;font-size:13px">시세 기준 {dual_time(snapshot['latest']['t'])}</p>
   {hana_line}
   <p style="color:#444">{s['advice']}</p>
   <table style="border-collapse:collapse;margin:8px 0 16px">{rows}</table>

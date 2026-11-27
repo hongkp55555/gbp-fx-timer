@@ -11,70 +11,76 @@
   <div class="page">
     <header class="top">
       <div>
-        <h1>GBP 환전 타이밍</h1>
+        <h1><span class="logo" aria-hidden="true">£</span> GBP 환전 타이밍</h1>
         <p class="sub">원화로 파운드를 살 때, 지금이 좋은 때인지 100점 만점으로 알려드립니다</p>
       </div>
-      <div class="meta" id="meta"></div>
+      <div class="clocks" id="clocks" aria-label="현재 시각"></div>
     </header>
 
+    <!-- ===================== 점수 + 시세 ===================== -->
     <section class="hero card" aria-labelledby="score-label">
       <div class="hero-score">
         <p class="eyebrow" id="score-label">현재 환전 점수</p>
-        <div class="score-line">
-          <span class="score-num" id="score-num">–</span>
-          <span class="score-max">/ 100</span>
+        <div class="gauge-wrap">
+          <svg id="gauge" class="gauge" viewBox="0 0 260 156" role="img"></svg>
         </div>
         <p class="grade" id="grade"></p>
-        <div class="gauge" id="gauge" role="img"></div>
         <p class="advice" id="advice"></p>
+        <div class="compose" aria-label="점수 구성">
+          <div class="compose-bar" id="compose-bar"></div>
+          <div class="compose-legend" id="compose-legend"></div>
+        </div>
       </div>
+
       <div class="hero-side">
         <div class="tile">
-          <p class="tile-label">현재 시세 (중간값)</p>
+          <div class="tile-head"><span class="tile-ico" aria-hidden="true">₩</span><p class="tile-label">현재 시세 <span class="muted">· 중간값</span></p></div>
           <p class="tile-value" id="rate"></p>
           <p class="tile-delta" id="rate-delta"></p>
+          <div class="spark" id="spark-7d" aria-label="최근 7일 환율"></div>
+          <p class="tile-foot" id="rate-time"></p>
         </div>
         <div class="tile">
-          <p class="tile-label">하나은행 현찰 살 때</p>
+          <div class="tile-head"><span class="tile-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 6.5 8 3l6 3.5M3.5 7v5M6.5 7v5M9.5 7v5M12.5 7v5M2 13h12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p class="tile-label">하나은행 현찰 살 때</p></div>
           <p class="tile-value" id="cash-buy">–</p>
           <p class="tile-note" id="send">–</p>
         </div>
         <div class="tile">
-          <p class="tile-label">최근 1년 범위</p>
-          <p class="tile-value small" id="range30"></p>
-          <div class="range-bar" id="range-bar"></div>
+          <div class="tile-head"><span class="tile-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><p class="tile-label">최근 1년 범위</p></div>
+          <p class="tile-value small" id="range1y"></p>
+          <div class="spark tall" id="spark-1y" aria-label="최근 1년 환율"></div>
         </div>
       </div>
 
+      <!-- ===================== 토스 환전 계산 ===================== -->
       <div class="convert" aria-labelledby="cv-title">
         <div class="cv-head">
-          <p class="eyebrow" id="cv-title">토스에서 지금 환전하면 <span class="muted">· 추정</span></p>
-          <div class="seg" id="pref" role="group" aria-label="환율 우대율">
-            <button data-pref="50">우대 50%</button>
-            <button data-pref="100">우대 100%</button>
-          </div>
+          <p class="eyebrow" id="cv-title">토스에서 지금 바꾸면 <span class="muted">· 추정</span></p>
+          <p class="cv-modes">
+            <span class="mode-chip ex">환전 · 우대 <b id="pref-ex"></b></span>
+            <span class="mode-chip rm">송금 · 우대 <b id="pref-rm"></b></span>
+          </p>
         </div>
         <div class="cv-grid">
           <div class="cv-box">
             <label class="cv-in">£ <input id="cv-gbp" inputmode="decimal" autocomplete="off" aria-label="살 파운드 금액"> 를 사려면</label>
-            <p class="cv-out" id="cv-gbp-out"></p>
-            <p class="cv-note" id="cv-gbp-note"></p>
+            <div class="cv-rows" id="cv-gbp-rows"></div>
           </div>
           <div class="cv-box">
             <label class="cv-in"><input id="cv-krw" inputmode="numeric" autocomplete="off" aria-label="환전할 원화 금액"> 원으로 사면</label>
-            <p class="cv-out" id="cv-krw-out"></p>
-            <p class="cv-note" id="cv-krw-note"></p>
+            <div class="cv-rows" id="cv-krw-rows"></div>
           </div>
         </div>
         <p class="cv-foot" id="cv-foot"></p>
       </div>
     </section>
 
+    <!-- ===================== 그래프 ===================== -->
     <section class="card" aria-labelledby="chart-title">
       <div class="card-head">
         <div>
           <h2 id="chart-title">GBP/KRW 환율 추이</h2>
-          <p class="card-sub">1시간마다 자동 수집 · 초록 점은 점수가 알림 기준을 넘은 매수 신호</p>
+          <p class="card-sub">1시간마다 자동 수집 · 초록 점은 점수가 알림 기준을 넘은 매수 신호 · 날짜는 한국 기준</p>
         </div>
         <div class="controls">
           <div class="seg" role="group" aria-label="기간" id="ranges">
@@ -89,20 +95,22 @@
       <div class="legend" id="legend"></div>
       <div class="charts" id="charts">
         <div id="price-chart" class="chart"></div>
-        <p class="chart-cap">환전 점수 <span class="muted">— 기준선 이상이면 메일 알림</span></p>
+        <p class="chart-cap">환전 점수 <span class="muted">— 색 띠는 등급 구간, 초록 선 이상이면 메일 알림</span></p>
         <div id="score-chart" class="chart"></div>
         <div class="tooltip" id="tooltip" hidden></div>
       </div>
     </section>
 
+    <!-- ===================== 점수 구성 ===================== -->
     <section class="grid2">
       <div class="card" aria-labelledby="bd-title">
         <h2 id="bd-title">점수 구성</h2>
-        <p class="card-sub">세 가지 시간 축, 일곱 가지 지표를 더해 100점이 됩니다</p>
+        <p class="card-sub">세 가지 시간 축, 여섯 가지 지표를 더해 100점이 됩니다</p>
         <div id="breakdown" class="breakdown"></div>
       </div>
       <div class="card" aria-labelledby="how-title">
         <h2 id="how-title">점수 읽는 법</h2>
+        <div class="scale" id="scale" aria-hidden="true"></div>
         <ul class="levels" id="levels"></ul>
         <details class="how">
           <summary>계산 방식 자세히</summary>
@@ -119,22 +127,21 @@
       </div>
     </section>
 
+    <!-- ===================== 검증 ===================== -->
     <section class="card" aria-labelledby="bt-title" id="bt-card" hidden>
       <h2 id="bt-title">점수 검증 — 과거 데이터로 돌려본 결과</h2>
       <p class="card-sub" id="bt-sub"></p>
-      <h3 class="bt-h">① 점수가 높았을 때, 그 뒤 60일 동안 환율은?</h3>
-      <div class="table-wrap">
-        <table class="bt" id="bt-buckets">
-          <thead><tr><th>그날 점수</th><th class="num">해당 일수</th><th class="num">이후 60일이 더 비쌌던 비율</th><th class="num">이후 60일 평균가</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <h3 class="bt-h">② 매달 £1,000이 필요할 때 전략별 평균 단가</h3>
-      <div class="table-wrap">
-        <table class="bt" id="bt-table">
-          <thead><tr><th>전략</th><th class="num">평균 단가</th><th class="num">분산 매수 대비</th><th class="num">£1,000당</th></tr></thead>
-          <tbody></tbody>
-        </table>
+      <div class="bt-grid">
+        <div>
+          <h3 class="bt-h">① 그날 점수별, 이후 60일이 더 비쌌던 비율</h3>
+          <p class="bt-hint">높을수록 "그날 사길 잘했다". 50%면 동전 던지기와 같습니다.</p>
+          <div class="bars" id="bt-buckets"></div>
+        </div>
+        <div>
+          <h3 class="bt-h">② 매달 £1,000 살 때 전략별 평균 단가</h3>
+          <p class="bt-hint">매월 평균가로 꾸준히 산 경우와 비교. 왼쪽(초록)이 더 싸게 산 것입니다.</p>
+          <div class="bars diverge" id="bt-table"></div>
+        </div>
       </div>
       <p class="foot-note" id="bt-note"></p>
     </section>
