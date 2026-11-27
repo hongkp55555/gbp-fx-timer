@@ -60,8 +60,8 @@
     }
 
     const st = s.stats;
-    $("range30").textContent = `${fmt(st.lo30)} ~ ${fmt(st.hi30)}원`;
-    const pos = st.hi30 > st.lo30 ? (D.latest.rate - st.lo30) / (st.hi30 - st.lo30) * 100 : 50;
+    $("range30").innerHTML = `${fmt(st.lo1y, 0)} ~ ${fmt(st.hi1y, 0)}원 <span class="tile-note">· 1년 중 ${Math.round(st.pct_1y)}%의 날보다 쌈</span>`;
+    const pos = st.hi1y > st.lo1y ? (D.latest.rate - st.lo1y) / (st.hi1y - st.lo1y) * 100 : 50;
     $("range-bar").innerHTML = `<div class="rb-track"></div><div class="rb-dot" style="left:${pos}%" title="현재"></div>` +
       `<span class="rb-lab" style="left:0;top:18px">최저</span><span class="rb-lab" style="right:0;top:18px">최고</span>`;
     $("range-bar").style.marginBottom = "12px";
@@ -132,10 +132,12 @@
 
   function renderBreakdown() {
     $("breakdown").innerHTML = D.score.components.map((c) => `
-      <div>
+      <div class="bd-group">
         <div class="bd-head"><span class="bd-name">${c.name}</span><span class="bd-score"><b>${Math.round(c.score)}</b> / ${c.max}</span></div>
         <div class="bd-bar"><i style="width:${c.score / c.max * 100}%"></i></div>
-        <p class="bd-detail">${c.detail}</p>
+        <ul class="bd-items">${(c.items || []).map((it) => `
+          <li><span class="bd-iname">${it.name}</span><span class="bd-idetail">${it.detail}</span><span class="bd-iscore">${Math.round(it.score)}<span class="muted">/${it.max}</span></span></li>`).join("")}
+        </ul>
       </div>`).join("");
     $("levels").innerHTML = LEVELS.map((l) => `
       <li class="${l.lv === D.score.level ? "cur" : ""}">
@@ -385,30 +387,33 @@
 
   // ---------------------------------------------------------------- backtest
   function renderBacktest() {
-    if (!BT || !BT.summary || !BT.summary.length) return;
+    if (!BT || !BT.summary || !BT.summary.length || !BT.buckets) return;
     $("bt-card").hidden = false;
-    $("bt-sub").textContent = `${BT.period} (${BT.months}개월) · 매달 한 번 환전한다고 가정하고, 그 달에 신호가 없으면 월말에 환전한 것으로 계산했습니다.`;
-    const tb = $("bt-table").querySelector("tbody");
-    tb.innerHTML = BT.summary.map((s) => {
-      const p = s.avg_vs_month_avg_pct;
-      const cls = p < 0 ? "down-good" : "up-bad";
-      const cheap = p < 0 ? "더 쌈" : "더 비쌈";
-      const rowCls = s.key === "score80" ? "mine" : (s.key === "two_up" ? "user" : "");
-      const save = s.krw_per_1000gbp;
-      return `<tr class="${rowCls}"><td>${s.name}</td>
-        <td class="num ${cls}">${p > 0 ? "+" : ""}${p.toFixed(2)}% ${cheap}</td>
-        <td class="num">${s.win_rate.toFixed(0)}%</td>
-        <td class="num ${save >= 0 ? "down-good" : "up-bad"}">${save >= 0 ? "+" : "−"}${Math.abs(save).toLocaleString()}원</td>
-        <td class="num">${s.worst_pct > 0 ? "+" : ""}${s.worst_pct.toFixed(2)}%</td>
-        <td class="num">${s.key === "first_day" ? "–" : `${s.fired_months} / ${BT.months}`}</td></tr>`;
+    $("bt-sub").textContent = `${BT.period} (${BT.months}개월) · 시간 단위 시세로 매 시점의 점수를 다시 계산해서, 그때 그 점수를 보고 행동했다면 어땠을지 시뮬레이션했습니다.`;
+    const pm = (v) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+
+    $("bt-buckets").querySelector("tbody").innerHTML = BT.buckets.filter((b) => b.n).map((b) => `
+      <tr><td>${b.name}</td><td class="num">${b.n}일</td>
+        <td class="num">${b.later_higher_pct.toFixed(0)}%</td>
+        <td class="num ${b.future_chg_pct < 0 ? "up-bad" : "down-good"}">${pm(b.future_chg_pct)} ${b.future_chg_pct < 0 ? "더 쌌음 (그날 산 건 손해)" : "더 비쌌음 (그날 산 건 이득)"}</td></tr>`).join("");
+
+    $("bt-table").querySelector("tbody").innerHTML = BT.summary.map((s) => {
+      const p = s.vs_avg_pct, save = s.krw_per_1000gbp;
+      const rowCls = s.key === "avg" ? "mine" : "";
+      return `<tr class="${rowCls}"><td>${s.name}${s.note ? ` <span class="muted">· ${s.note}</span>` : ""}</td>
+        <td class="num">${fmt(s.unit_price)}원</td>
+        <td class="num ${p < 0 ? "down-good" : p > 0 ? "up-bad" : ""}">${s.key === "avg" ? "기준" : pm(p)}</td>
+        <td class="num ${save > 0 ? "down-good" : save < 0 ? "up-bad" : ""}">${s.key === "avg" ? "–" : `${save >= 0 ? "+" : "−"}${Math.abs(save).toLocaleString()}원`}</td></tr>`;
     }).join("");
-    const err = Math.max(...BT.summary.map((s) => s.stderr_pct || 0));
+
+    const spread = Math.max(...BT.summary.map((s) => Math.abs(s.vs_avg_pct)));
     const h = D.hana;
-    const spread = h && h.cash_buy ? `하나은행 현찰 스프레드는 매매기준율 대비 약 ${((h.cash_buy - h.base) / h.base * 100).toFixed(1)}%, 송금은 약 ${((h.send - h.base) / h.base * 100).toFixed(1)}%입니다. ` : "";
+    const fee = h && h.cash_buy ? `하나은행 현찰 수수료(매매기준율 대비 약 ${((h.cash_buy - h.base) / h.base * 100).toFixed(1)}%)나 송금 수수료(약 ${((h.send - h.base) / h.base * 100).toFixed(1)}%)가` : "은행 수수료(1~2%)가";
     $("bt-note").innerHTML =
-      `<b>결론:</b> 전략 간 차이는 ±${err.toFixed(1)}% 오차 범위 안이라, 한 달 안에서 타이밍을 고르는 효과는 크지 않습니다. 점수 전략의 장점은 평균을 크게 이기는 것보다, 비싼 날에 몰아서 사는 '최악의 달'을 줄이는 데 있습니다. ` +
-      `${spread}환율 우대 쿠폰, 외화 통장, 해외 송금 앱처럼 수수료를 줄이는 방법이 타이밍보다 효과가 훨씬 큽니다.<br>` +
-      `<span class="muted">신호가 없던 달은 월말에 산 것으로 계산했습니다. 매달 최저점에 정확히 샀다면 평균 대비 ${BT.best_possible_pct.toFixed(2)}%로, 현실에서는 불가능한 상한선입니다. 과거 결과가 앞으로도 같다는 보장은 없습니다.</span>`;
+      `<b>읽는 법:</b> 점수는 "지금 가격이 과거보다 싼가"는 정확히 보여 주지만, <b>앞으로 더 내려갈지는 예측하지 못합니다</b>. 2026년처럼 하락이 길게 이어지면 점수가 높던 날 뒤에도 더 싸지곤 했습니다. ` +
+      `그래서 높은 점수에 몇 달 치를 몰아서 사는 것은 권하지 않습니다. 어떤 전략이든 매달 꾸준히 사는 것과의 차이가 ±${spread.toFixed(1)}% 이내였고, ${fee} 훨씬 큽니다. ` +
+      `점수는 <b>비싼 날 한꺼번에 사는 실수를 피하고, 싼 구간을 놓치지 않게 알려 주는 용도</b>로 쓰세요.<br>` +
+      `<span class="muted">RSI, 모멘텀(1·3개월 추세)도 시험했지만 결과가 나아지지 않아 점수에서 뺐습니다. 과거 결과가 앞으로도 같다는 보장은 없습니다.</span>`;
   }
 
   // ---------------------------------------------------------------- init

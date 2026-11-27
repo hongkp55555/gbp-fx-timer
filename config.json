@@ -6,8 +6,6 @@
   "alert_threshold": 80,
   "alert_rearm_below": 60,
 
-  "position_window_days": 30,
-  "value_window_days": 20,
   "chart_days": 120,
 
   "toss": {
@@ -18,8 +16,11 @@
   },
 
   "weights": {
-    "position": 40,
-    "value": 30,
-    "reversal": 30
+    "pct_1y": 15,
+    "ma200": 15,
+    "pct_90d": 10,
+    "range_30d": 20,
+    "bollinger": 15,
+    "reversal": 25
   }
 }

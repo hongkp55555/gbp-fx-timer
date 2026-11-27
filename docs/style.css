@@ -177,6 +177,12 @@ h2 { font-size: 17px; margin: 0; }
 .bd-bar { height: 8px; border-radius: 4px; background: var(--track); margin: 6px 0 4px; overflow: hidden; }
 .bd-bar i { display: block; height: 100%; border-radius: 4px; background: var(--s-rate); }
 .bd-detail { margin: 0; font-size: 13px; color: var(--muted); }
+.bd-items { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
+.bd-items li { display: grid; grid-template-columns: 9.5em 1fr auto; gap: 8px; font-size: 13px; align-items: baseline; }
+.bd-iname { color: var(--ink-2); }
+.bd-idetail { color: var(--muted); }
+.bd-iscore { font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 520px) { .bd-items li { grid-template-columns: 1fr auto; } .bd-idetail { grid-column: 1 / -1; grid-row: 2; } }
 
 .levels { list-style: none; padding: 0; margin: 14px 0 12px; display: grid; gap: 8px; }
 .levels li { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: baseline; font-size: 14px; }
@@ -194,6 +200,7 @@ table.bt { width: 100%; border-collapse: collapse; font-size: 14px; }
 .bt td { padding: 9px 10px; border-bottom: 1px solid var(--grid); }
 .bt .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bt tr.mine td { font-weight: 650; }
+.bt-h { font-size: 14.5px; margin: 20px 0 0; }
 .foot-note { font-size: 13px; color: var(--ink-2); margin: 12px 0 0; }
 
 .foot { color: var(--muted); font-size: 12.5px; margin-top: 24px; line-height: 1.6; }
