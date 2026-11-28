@@ -130,6 +130,16 @@
     el("circle", { cx: sx(ts[ts.length - 1]), cy: sy(vs[vs.length - 1]), r: 4.5, fill: css("--s-rate"), stroke: css("--surface"), "stroke-width": 2 }, svg);
   }
 
+  // ---------------------------------------------------------------- 외환시장 주말 휴장 판단
+  // 외환시장은 금요일 22:00 UTC 쯤 닫고 일요일 22:00 UTC 쯤 다시 연다.
+  function marketStatus() {
+    const now = new Date(), dow = now.getUTCDay(), hr = now.getUTCHours();
+    const weekend = (dow === 5 && hr >= 21) || dow === 6 || (dow === 0 && hr < 23);
+    const stale = now.getTime() / 1000 - D.latest.t > 2 * 3600;
+    const reopen = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + ((7 - dow) % 7), 22, 0, 0));
+    return { closed: weekend && stale, reopen: reopen.getTime() / 1000 };
+  }
+
   // ---------------------------------------------------------------- 시세 타일
   function renderTiles() {
     const ser = D.series, s = D.score;
@@ -143,8 +153,17 @@
     const i7 = ser.t.findIndex((t) => t >= D.latest.t - 7 * DAY);
     spark($("spark-7d"), ser.t.slice(i7), ser.p.slice(i7));
     const gen = Date.parse(D.generated_at) / 1000;
-    const stale = gen - D.latest.t > 6 * 3600 ? ` · <span class="up-bad">6시간 넘게 갱신 없음(주말이면 정상)</span>` : "";
+    const mk = marketStatus();
+    const stale = mk.closed ? ` · <b>주말 휴장</b>`
+      : (Date.now() / 1000 - D.latest.t > 6 * 3600 ? ` · <span class="up-bad">6시간 넘게 갱신 없음</span>` : "");
     $("rate-time").innerHTML = `시세 기준 ${dual(D.latest.t)}${stale}<br>최근 7일 · 업데이트 ${kTime(gen)}`;
+    const m = $("market");
+    m.hidden = !mk.closed;
+    if (mk.closed) {
+      m.innerHTML = `<svg class="m-ico" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 5.5V10l3 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>` +
+        `<span><b>주말이라 외환시장이 쉬는 중입니다.</b> 점수는 금요일 마감 시세(${kTime(D.latest.t)} 한국) 기준으로 고정돼 있고, ` +
+        `시장이 다시 열리는 ${dual(mk.reopen)}쯤부터 다시 움직입니다.</span>`;
+    }
 
     const h = D.hana;
     if (h && h.cash_buy) {
