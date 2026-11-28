@@ -136,11 +136,31 @@ def _body(snapshot: dict) -> tuple[str, str]:
     return html, text
 
 
+def recipients() -> list[str]:
+    """ALERT_TO 에 쉼표(또는 줄바꿈·세미콜론)로 적은 주소 목록."""
+    raw = os.environ.get("ALERT_TO", "")
+    out = []
+    for part in raw.replace(";", ",").replace("\n", ",").split(","):
+        a = part.strip()
+        if a and "@" in a and a not in out:
+            out.append(a)
+    return out
+
+
+def masked_recipients() -> list[str]:
+    """공개 대시보드에 보여줄 가린 주소 (예: h•••@gmail.com). 전체 주소는 GitHub Secret 에만 있다."""
+    res = []
+    for a in recipients():
+        local, _, domain = a.partition("@")
+        res.append(f"{local[:1]}•••@{domain}")
+    return res
+
+
 def send_alert(snapshot: dict, subject: str | None = None) -> bool:
     user = os.environ.get("GMAIL_USER")
     pw = os.environ.get("GMAIL_APP_PASSWORD")
-    to = os.environ.get("ALERT_TO")
-    if not (user and pw and to):
+    to_list = recipients()
+    if not (user and pw and to_list):
         print("[mail] GMAIL_USER / GMAIL_APP_PASSWORD / ALERT_TO 가 설정되지 않아 메일을 건너뜁니다.")
         return False
 
@@ -149,13 +169,14 @@ def send_alert(snapshot: dict, subject: str | None = None) -> bool:
     html, text = _body(snapshot)
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject or f"[환전 알림] {s['total']:.0f}점 · {s['label']} · 1파운드 {rate:,.0f}원"
-    msg["From"] = user
-    msg["To"] = to
+    msg["From"] = f"GBP 환전 타이밍 <{user}>"
+    # 받는 사람끼리 서로의 주소가 보이지 않도록 To 에는 보내는 주소만 넣고, 실제 수신자는 숨은 참조로 보낸다.
+    msg["To"] = user
     msg.attach(MIMEText(text, "plain", "utf-8"))
     msg.attach(MIMEText(html, "html", "utf-8"))
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as smtp:
         smtp.login(user, pw.replace(" ", ""))
-        smtp.sendmail(user, [a.strip() for a in to.split(",")], msg.as_string())
-    print(f"[mail] 발송 완료 → {to}")
+        smtp.sendmail(user, to_list, msg.as_string())
+    print(f"[mail] 발송 완료 → {len(to_list)}명")
     return True

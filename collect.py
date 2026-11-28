@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from datetime import datetime, timezone
 
 from fx import notify, sources, storage
@@ -133,29 +134,59 @@ def main() -> None:
     rates = update_rates(cfg)
     hana = update_hana(cfg)
     snap = build_snapshot(cfg, rates, hana)
-    write_dashboard_data(snap)
     sc = snap["score"]
     print(f"[score] {sc['total']} / 100 · {sc['label']} · 1 GBP = {snap['latest']['rate']:,.2f}원")
 
-    if args.test_email:
-        notify.send_alert(snap, subject=f"[테스트] 환전 알림 메일 설정 확인 · 현재 {sc['total']:.0f}점")
-        return
-    if args.no_email:
-        return
-
     state = storage.load_state()
-    gate = notify.SignalGate(
-        cfg["alert_threshold"], cfg["alert_rearm_below"],
-        armed=state.get("armed", True), last_month=state.get("last_alert", {}).get("date", "")[:7],
-    )
-    fire = gate.step(snap["latest"]["t"], sc["total"])
-    if fire and not notify.send_alert(snap):
-        gate.armed = True  # 메일 설정이 안 됐거나 실패하면 다음 실행 때 다시 시도
-    if fire and not gate.armed:
-        state["last_alert"] = {"date": notify.kst_date(), "score": sc["total"], "rate": snap["latest"]["rate"]}
-    state["armed"] = gate.armed
-    state["last_score"] = sc["total"]
-    storage.save_state(state)
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    state.setdefault("live_since", now_iso)  # 실시간 감시를 시작한 시각 (이전 점수는 과거 데이터로 재계산한 값)
+
+    if args.test_email:
+        _send(snap, state, now_iso, subject=f"[테스트] 환전 알림 메일 설정 확인 · 현재 {sc['total']:.0f}점")
+    elif not args.no_email:
+        gate = notify.SignalGate(
+            cfg["alert_threshold"], cfg["alert_rearm_below"],
+            armed=state.get("armed", True), last_month=state.get("last_alert", {}).get("date", "")[:7],
+        )
+        fire = gate.step(snap["latest"]["t"], sc["total"])
+        if fire:
+            if _send(snap, state, now_iso):
+                state["last_alert"] = {"date": notify.kst_date(), "t": snap["latest"]["t"], "score": sc["total"], "rate": snap["latest"]["rate"]}
+            else:
+                gate.armed = True  # 메일 설정이 안 됐거나 실패하면 다음 실행 때 다시 시도
+        state["armed"] = gate.armed
+        state["last_score"] = sc["total"]
+        lm = state.get("live_max", {})
+        if sc["total"] > lm.get("score", -1):
+            state["live_max"] = {"score": sc["total"], "t": snap["latest"]["t"]}
+
+    snap["alert"] = {
+        "threshold": cfg["alert_threshold"],
+        "rearm_below": cfg["alert_rearm_below"],
+        "armed": state.get("armed", True),
+        "live_since": state["live_since"],
+        "live_max": state.get("live_max"),
+        "last_alert": state.get("last_alert"),
+        "last_error": state.get("last_error"),
+        "recipients": notify.masked_recipients(),
+    }
+    snap["repo"] = os.environ.get("GITHUB_REPOSITORY", "")
+    write_dashboard_data(snap)
+    if not args.no_email:
+        storage.save_state(state)
+
+
+def _send(snap: dict, state: dict, now_iso: str, subject: str | None = None) -> bool:
+    """메일 발송. 실패해도 프로그램은 멈추지 않고 오류를 기록해 대시보드에 보여준다."""
+    try:
+        ok = notify.send_alert(snap, subject=subject)
+    except Exception as exc:  # 앱 비밀번호 만료, Gmail 일시 오류 등
+        print(f"[mail] 발송 실패: {exc}")
+        state["last_error"] = {"at": now_iso, "message": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        return False
+    if ok:
+        state.pop("last_error", None)
+    return ok
 
 
 if __name__ == "__main__":

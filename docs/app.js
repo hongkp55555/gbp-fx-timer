@@ -418,7 +418,12 @@
     if (v.reg) line(svg, `M${sx(v.x0)},${sy(v.reg.at(v.x0))}L${sx(v.x1)},${sy(v.reg.at(v.x1))}`, css("--trend"), 1.5, "5 4");
     line(svg, dRate, css("--s-rate"), 2);
 
-    for (const s of v.sigs) dot(svg, sx(s.t), sy(s.p), css("--good"), 5);
+    // 실시간 감시 시작선: 이전 점수·신호는 과거 데이터로 재계산한 값이라 그때는 메일이 나가지 않았다
+    const live = liveSince();
+    for (const s of v.sigs) {
+      if (s.t >= live) dot(svg, sx(s.t), sy(s.p), css("--good"), 5);
+      else el("circle", { cx: sx(s.t), cy: sy(s.p), r: 4.5, fill: css("--surface"), stroke: css("--good"), "stroke-width": 2 }, svg);
+    }
     const lastX = sx(v.ts[v.ts.length - 1]), lastY = sy(v.ps[v.ps.length - 1]);
     dot(svg, lastX, lastY, css("--s-rate"), 5);
     text(svg, lastX + 10, lastY + 4, fmt(v.ps[v.ps.length - 1]), { class: "end-label" });
@@ -449,6 +454,14 @@
           text(s2, scc.sx(v.sc.t[v.sc.t.length - 1]) + 10, scc.sy(ls) + 4, `${Math.round(ls)}점`, { class: "end-label" });
       }
     }
+    if (live > v.x0 && live <= v.x1) {
+      for (const c of [pc, scc]) {
+        const X = c.sx(live);
+        el("line", { x1: X, x2: X, y1: c.M.t, y2: c.M.t + c.ph, stroke: css("--ink-2"), "stroke-width": 1, "stroke-dasharray": "3 3" }, c.svg);
+      }
+      const X = pc.sx(live), right = X > pc.M.l + pc.pw - 110;
+      text(pc.svg, right ? X - 6 : X + 6, pc.M.t + 12, "실시간 감시 시작", { class: "zone-text", "text-anchor": right ? "end" : "start" });
+    }
     state.pc = pc; state.scc = scc;
     renderLegend(v);
     attachHover();
@@ -461,8 +474,10 @@
       `<span><i class="key-line" style="border-color:${css("--s-ma")}"></i>7일 이동평균</span>`,
       `<span><i class="key-line dash" style="border-color:${css("--trend")}"></i>추세선 (하루 ${pm(slope)}원 ${slope >= 0 ? "↗" : "↘"})</span>`,
       `<span><i class="key-band" style="background:${css("--band")};box-shadow:inset 0 0 0 1px ${css("--grid")}"></i>최근 30일 범위</span>`,
-      `<span><i class="key-dot" style="background:${css("--good")}"></i>매수 신호 (${D.threshold}점 돌파)</span>`,
+      `<span><i class="key-dot" style="background:${css("--good")}"></i>알림 신호 (${D.threshold}점 돌파)</span>`,
     ];
+    if (v.sigs.some((s) => s.t < liveSince()))
+      items.push(`<span><i class="key-dot" style="background:${css("--surface")};box-shadow:inset 0 0 0 2px ${css("--good")}"></i>감시 시작 전 (재계산, 메일 없음)</span>`);
     if (v.hana.length) items.push(`<span><i class="key-line" style="border-color:${css("--s-hana")}"></i>하나은행 현찰 살 때</span>`);
     $("legend").innerHTML = items.join("");
   }
@@ -558,8 +573,82 @@
       `<span class="muted">RSI, 모멘텀(1·3개월 추세)도 시험했지만 결과가 나아지지 않아 점수에서 뺐습니다. 과거 결과가 앞으로도 같다는 보장은 없습니다.</span>`;
   }
 
+  // ---------------------------------------------------------------- 메일 알림 설정
+  function liveSince() {
+    const s = D.alert && D.alert.live_since;
+    return s ? Date.parse(s) / 1000 : 0;
+  }
+  function repoPath() {
+    if (D.repo) return D.repo;
+    const h = location.hostname, p = location.pathname.split("/").filter(Boolean);
+    return h.endsWith(".github.io") && p.length ? `${h.split(".")[0]}/${p[0]}` : "hongkp55555/gbp-fx-timer";
+  }
+
+  function renderAlert() {
+    const A = D.alert || {};
+    const thr = A.threshold || D.threshold;
+    const stat = (k, v, s, cls = "") => `<div class="al-stat ${cls}"><p class="k">${k}</p><p class="v">${v}</p><p class="s">${s}</p></div>`;
+    const lm = A.live_max, la = A.last_alert, err = A.last_error;
+    $("al-stats").innerHTML =
+      stat("실시간 감시 시작", A.live_since ? kTime(liveSince()) : "–", "이전 그래프 점수는 과거 재계산값") +
+      stat("감시 이후 최고 점수", lm ? `${Math.round(lm.score)}점` : "–", lm ? `${kTime(lm.t)} 한국 · 알림 기준 ${thr}점` : `알림 기준 ${thr}점`) +
+      stat("마지막 알림 메일", la ? `${la.date.slice(5).replace("-", "/")} · ${Math.round(la.score)}점` : "아직 없음", la ? `1파운드 ${won(la.rate)}원` : `${thr}점을 넘으면 발송`) +
+      (err
+        ? stat("⚠ 메일 발송 실패", kTime(Date.parse(err.at) / 1000), err.message.slice(0, 60), "warn")
+        : stat("다음 알림", A.armed === false ? "대기 (이미 보냄)" : "준비됨", A.armed === false ? `${A.rearm_below}점 아래로 내려가거나 다음 달에 다시` : `${thr}점을 넘으면 바로 발송`));
+
+    const cur = A.recipients || [];
+    $("al-count").textContent = cur.length ? `· ${cur.length}명` : "";
+    $("al-current").innerHTML = cur.length ? cur.map((a) => `<li>${a}</li>`).join("") : `<li>아직 정보가 없습니다 (다음 실행 때 표시)</li>`;
+    $("al-test").href = `https://github.com/${repoPath()}/actions/workflows/collect.yml`;
+  }
+
+  function initRecipients() {
+    const KEY = "fx-alert-recipients";
+    const valid = (s) => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(s);
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { list = []; }
+    const msg = (t, err) => { $("al-msg").textContent = t; $("al-msg").classList.toggle("err", !!err); };
+    const draw = () => {
+      $("al-list").innerHTML = list.map((a, i) => `<li>${a.replace(/</g, "&lt;")}<button type="button" data-i="${i}" aria-label="${a} 삭제">×</button></li>`).join("");
+      $("al-save").disabled = !list.length;
+      try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) { /* 저장 불가 브라우저 */ }
+    };
+    const add = () => {
+      const parts = $("al-input").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+      if (!parts.length) return;
+      const bad = parts.filter((p) => !valid(p));
+      if (bad.length) return msg(`올바른 메일 주소가 아닙니다: ${bad.join(", ")}`, true);
+      let added = 0;
+      for (const p of parts) if (!list.includes(p.toLowerCase())) { list.push(p.toLowerCase()); added++; }
+      $("al-input").value = "";
+      msg(added ? `${added}개 추가했습니다. 총 ${list.length}개` : "이미 목록에 있는 주소입니다");
+      draw();
+    };
+    $("al-add-btn").addEventListener("click", add);
+    $("al-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    $("al-list").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      list.splice(+b.dataset.i, 1); draw(); msg(`삭제했습니다. 총 ${list.length}개`);
+    });
+    $("al-save").addEventListener("click", async () => {
+      const value = list.join(",");
+      let copied = false;
+      try { await navigator.clipboard.writeText(value); copied = true; } catch (e) {
+        const ta = document.createElement("textarea"); ta.value = value; document.body.appendChild(ta); ta.select();
+        try { copied = document.execCommand("copy"); } catch (e2) { copied = false; }
+        ta.remove();
+      }
+      window.open(`https://github.com/${repoPath()}/settings/secrets/actions/ALERT_TO`, "_blank", "noopener");
+      msg(copied ? `${list.length}개 주소를 복사했습니다. 열린 GitHub 화면의 Value 칸에 붙여넣고 Update secret을 누르세요.`
+        : `복사가 안 됐습니다. 이 내용을 직접 붙여넣으세요: ${value}`, !copied);
+    });
+    draw();
+  }
+
   // ---------------------------------------------------------------- 시작
   function renderAll() {
+    renderAlert();
     renderGauge();
     renderTiles();
     renderConvert();
@@ -570,6 +659,7 @@
   renderClocks();
   setInterval(renderClocks, 30000);
   initConvert();
+  initRecipients();
   renderAll();
   $("ranges").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
