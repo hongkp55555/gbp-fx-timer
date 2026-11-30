@@ -5,6 +5,15 @@
 
   "alert_threshold": 80,
   "alert_rearm_below": 60,
+  "daily_alert_threshold": 85,
+
+  "subscribe_api_url": "",
+
+  "daily_weights": {
+    "range_24h": 60,
+    "hour_pattern": 40,
+    "reversal": 0
+  },
 
   "chart_days": 120,
 

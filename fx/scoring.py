@@ -92,6 +92,17 @@ def grade(total: float, groups: dict | None = None) -> dict:
             "advice": "최근 기준으로 비싼 편입니다. 급한 금액만 환전하고 나머지는 기다리세요."}
 
 
+def daily_grade(total: float) -> dict:
+    """일간 점수 등급: 오늘 하루 안에서 지금 시점이 어떤가."""
+    if total >= 85:
+        return {"level": 4, "label": "오늘 중 좋은 시점", "advice": "최근 24시간 중 싼 쪽이고, 평소 싼 편인 시간대입니다. 오늘 환전할 계획이면 지금이 괜찮습니다."}
+    if total >= 65:
+        return {"level": 3, "label": "괜찮은 시점", "advice": "오늘 기준으로 나쁘지 않은 시점입니다."}
+    if total >= 45:
+        return {"level": 2, "label": "보통", "advice": "오늘 평균 수준입니다. 급하지 않으면 몇 시간 더 지켜봐도 됩니다."}
+    return {"level": 1, "label": "오늘 중 비싼 편", "advice": "최근 24시간 중 비싼 쪽입니다. 몇 시간 뒤에 다시 보세요."}
+
+
 class Scorer:
     """시계열 전체에 대해 매 시점의 점수를 계산한다 (미래 데이터는 쓰지 않음).
 
@@ -104,6 +115,7 @@ class Scorer:
         self.ema6 = ema(ps, 6)
         self.ema24 = ema(ps, 24)
         self._rev_cache: dict[int, dict] = {}
+        self.dw = cfg.get("daily_weights", {"range_24h": 40, "hour_pattern": 20, "reversal": 40})
 
         # 일별 종가와 각 시점이 속한 날짜 인덱스
         self.day_of: list[int] = []
@@ -117,6 +129,30 @@ class Scorer:
             else:
                 self.closes[-1] = p
             self.day_of.append(len(self.closes) - 1)
+
+        # 시간대(한국시간 0~23시)별 '그날 평균 대비 몇 % 싼가' 누적합 — 일간 점수의 시간대 패턴용
+        self.hour_of = [datetime.fromtimestamp(t, KST).hour for t in ts]
+        n_days = len(self.closes)
+        day_sum = [0.0] * n_days
+        day_cnt = [0] * n_days
+        for i, p in enumerate(ps):
+            day_sum[self.day_of[i]] += p
+            day_cnt[self.day_of[i]] += 1
+        dev = [[None] * 24 for _ in range(n_days)]
+        for i, p in enumerate(ps):
+            d = self.day_of[i]
+            if day_cnt[d] >= 12:  # 하루에 12시간 이상 데이터가 있는 날만
+                dev[d][self.hour_of[i]] = (p / (day_sum[d] / day_cnt[d]) - 1) * 100
+        self.hp_sum = [[0.0] * 24]
+        self.hp_cnt = [[0] * 24]
+        for d in range(n_days):
+            s, c = self.hp_sum[-1][:], self.hp_cnt[-1][:]
+            for h in range(24):
+                if dev[d][h] is not None:
+                    s[h] += dev[d][h]
+                    c[h] += 1
+            self.hp_sum.append(s)
+            self.hp_cnt.append(c)
 
     def _start(self, i: int, window: int) -> int:
         return bisect.bisect_left(self.ts, self.ts[i] - window)
@@ -164,6 +200,68 @@ class Scorer:
             "cross_word": "추세 전환" if b >= 0.7 else ("전환 전" if b <= 0.3 else "전환 직전"),
         }
         self._rev_cache[i] = out
+        return out
+
+    def hour_profile(self, d: int, days: int = 90) -> list[float | None]:
+        """d 일 이전 days 일 동안, 한국시간 시각별로 '그날 평균 대비 몇 %' 였는지 평균. (음수 = 그 시간대가 쌌음)"""
+        a, b = max(0, d - days), d
+        out = []
+        for h in range(24):
+            c = self.hp_cnt[b][h] - self.hp_cnt[a][h]
+            out.append((self.hp_sum[b][h] - self.hp_sum[a][h]) / c if c >= 10 else None)
+        return out
+
+    def daily_score(self, i: int, detail: bool = False) -> dict | None:
+        """일간 점수 (0~100): '오늘 하루 안에서 지금이 환전하기 좋은 시점인가'.
+
+        기본 배점(config.json daily_weights): 24시간 범위 위치 60 + 시간대 패턴 40.
+        반등 확인도 넣을 수 있지만(weight > 0), 2024~2026 데이터에서 하루 안 타이밍에는
+        오히려 나빠져서 기본값은 0 이다. 효과 자체도 작다 (그날 평균 대비 약 -0.035%).
+        """
+        if not (i >= 48 and self.day_of[i] >= 30):
+            return None
+        ps, cur, w = self.ps, self.ps[i], self.dw
+        j = self._start(i, DAY)
+        win = ps[j : i + 1]
+        hi, lo = max(win), min(win)
+        rng = hi - lo
+        f_range = (hi - cur) / rng if rng > 0 else 0.5
+
+        prof = self.hour_profile(self.day_of[i])
+        vals = [v for v in prof if v is not None]
+        h = self.hour_of[i]
+        if prof[h] is not None and len(vals) >= 12 and max(vals) > min(vals):
+            f_hour = (max(vals) - prof[h]) / (max(vals) - min(vals))
+        else:
+            f_hour = 0.5
+
+        if w.get("reversal", 0):
+            hist = [self._reversal(k)["frac"] for k in range(max(0, i - 2), i + 1)]
+            f_rev = sum(hist) / len(hist)
+        else:
+            f_rev = 0.0
+
+        pts = {"range_24h": w.get("range_24h", 0) * f_range, "hour_pattern": w.get("hour_pattern", 0) * f_hour,
+               "reversal": w.get("reversal", 0) * f_rev}
+        total = round(sum(pts.values()), 1)
+        out = {"t": self.ts[i], "total": total}
+        if not detail:
+            return out
+        rv = self._reversal(i)
+        best = sorted((v, hh) for hh, v in enumerate(prof) if v is not None)[:3]
+        items = [
+            {"key": "range_24h", "name": "24시간 범위 위치", "score": round(pts["range_24h"], 1), "max": w.get("range_24h", 0),
+             "detail": f"24시간 {lo:,.0f}~{hi:,.0f} 중 아래에서 {100 - f_range * 100:.0f}% 지점"},
+            {"key": "hour_pattern", "name": "시간대 패턴", "score": round(pts["hour_pattern"], 1), "max": w.get("hour_pattern", 0),
+             "detail": (f"지금 {h}시는 최근 90일 평균 {prof[h]:+.2f}% (하루 평균 대비)" if prof[h] is not None else "시간대 데이터 부족")},
+            {"key": "reversal", "name": "반등 확인", "score": round(pts["reversal"], 1), "max": w.get("reversal", 0),
+             "detail": f"{rv['slope_word']} · {rv['cross_word']} · 48h 저점 대비 +{rv['bounce']:.2f}% (최근 3시간 평균)"},
+        ]
+        out["items"] = [it for it in items if it["max"] > 0]
+        out.update(daily_grade(total))
+        out["profile"] = [None if v is None else round(v, 3) for v in prof]
+        out["best_hours"] = [hh for _, hh in best]
+        out["hi24"], out["lo24"] = hi, lo
         return out
 
     def _prior(self, d: int, n: int) -> list[float]:

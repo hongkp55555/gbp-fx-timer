@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
@@ -166,8 +167,52 @@ def main() -> None:
             }
         )
 
+    # ------------------------------------------------------------ 3. 일간 점수 (하루 안 타이밍)
+    dthr = cfg.get("daily_alert_threshold", 85)
+    dsc = [None] * len(ts)
+    for i in range(len(ts)):
+        s = scorer.daily_score(i)
+        dsc[i] = s["total"] if s else None
+    by_day: "OrderedDict[str, list[int]]" = OrderedDict()
+    for i in range(len(ts)):
+        if dsc[i] is not None:
+            by_day.setdefault(datetime.fromtimestamp(ts[i], KST).strftime("%Y-%m-%d"), []).append(i)
+    d_diffs, d_hit = [], 0
+    for idx in by_day.values():
+        if len(idx) < 18:  # 주말 등 데이터가 적은 날 제외
+            continue
+        avg = sum(ps[i] for i in idx) / len(idx)
+        hit = next((i for i in idx if dsc[i] >= dthr), None)
+        d_hit += hit is not None
+        buy = hit if hit is not None else idx[-1]
+        d_diffs.append((ps[buy] / avg - 1) * 100)
+    d_mean = sum(d_diffs) / len(d_diffs)
+    d_sd = (sum((x - d_mean) ** 2 for x in d_diffs) / (len(d_diffs) - 1)) ** 0.5
+    # 점수 구간별: 그 시각에 산 가격이 이후 24시간보다 쌌던 비율
+    d_buckets = []
+    for lo, hi, name in [(dthr, 101, f"{dthr}점 이상"), (65, dthr, f"65~{dthr - 1}점"), (45, 65, "45~64점"), (0, 45, "45점 미만")]:
+        hs = []
+        for i in range(len(ts)):
+            if dsc[i] is None or not (lo <= dsc[i] < hi):
+                continue
+            j = bisect_right(ts, ts[i] + DAY)
+            fut = ps[i + 1 : j]
+            if len(fut) >= 12 and ts[i] + DAY <= ts[-1]:
+                hs.append(sum(x > ps[i] for x in fut) / len(fut))
+        d_buckets.append({"name": name, "n": len(hs), "later_higher_pct": round(sum(hs) / len(hs) * 100, 1) if hs else None})
+    daily = {
+        "threshold": dthr,
+        "days": len(d_diffs),
+        "signal_days": d_hit,
+        "vs_day_avg_pct": round(d_mean, 3),
+        "stderr_pct": round(d_sd / len(d_diffs) ** 0.5, 3),
+        "krw_per_1000gbp": round(-d_mean / 100 * 1000 * base),
+        "buckets": d_buckets,
+    }
+
     out = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "daily": daily,
         "period": f"{keys[0]} ~ {keys[-1]}",
         "months": len(keys),
         "forward_days": FORWARD_DAYS,
@@ -188,6 +233,10 @@ def main() -> None:
     print(f"[2] 전략 비교 {out['period']} ({out['months']}개월, 기준 단가 {base:,.2f}원)")
     for s in summary:
         print(f"  {s['name']:<30} {s['unit_price']:>9,.2f}원  {s['vs_avg_pct']:+6.2f}%  £1,000당 {s['krw_per_1000gbp']:>+8,}원  {s['note']}")
+    print(f"[3] 일간 점수 {dthr}점↑ 첫 시각에 환전: 그날 평균 대비 {daily['vs_day_avg_pct']:+.3f}% ± {daily['stderr_pct']:.3f} "
+          f"(£1,000당 {daily['krw_per_1000gbp']:+,}원) · {daily['days']}일 중 신호 {daily['signal_days']}일")
+    for b in d_buckets:
+        print(f"    {b['name']:<10} {b['n']:>6}시간  이후 24h가 더 비쌌던 비율 {b['later_higher_pct']}%")
 
 
 if __name__ == "__main__":

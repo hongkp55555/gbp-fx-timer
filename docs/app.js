@@ -66,26 +66,31 @@
   const GROUP_SHORT = { long: "장기", mid: "중기", short: "단기" };
 
   // ---------------------------------------------------------------- 반원 게이지
-  function renderGauge() {
-    const s = D.score, g = $("gauge");
+  function drawGauge(g, total, level, zones, label) {
     g.innerHTML = "";
     const cx = 130, cy = 130, r = 104;
     const pt = (v, rr = r) => { const a = Math.PI * (1 - v / 100); return [cx + rr * Math.cos(a), cy - rr * Math.sin(a)]; };
     const arc = (v0, v1, rr = r) => { const [x0, y0] = pt(v0, rr), [x1, y1] = pt(v1, rr); return `M${x0},${y0} A${rr},${rr} 0 0 1 ${x1},${y1}`; };
-    for (const [a, b, c] of ZONES) {
+    for (const [a, b, c] of zones) {
       el("path", { d: arc(a + 0.6, b - 0.6), stroke: css(c), "stroke-width": 16, fill: "none", opacity: 0.22 }, g);
     }
-    const col = css(LEVEL_COLOR[s.level]);
-    el("path", { d: arc(0.01, Math.max(0.5, s.total)), stroke: col, "stroke-width": 16, fill: "none", "stroke-linecap": "round" }, g);
-    const [mx, my] = pt(s.total);
+    const col = css(LEVEL_COLOR[level]);
+    el("path", { d: arc(0.01, Math.max(0.5, total)), stroke: col, "stroke-width": 16, fill: "none", "stroke-linecap": "round" }, g);
+    const [mx, my] = pt(total);
     el("circle", { cx: mx, cy: my, r: 10, fill: col, stroke: css("--surface"), "stroke-width": 3 }, g);
-    for (const v of [0, 45, 65, 80, 100]) {
+    for (const v of [0, ...zones.slice(1).map((z) => z[0]), 100]) {
       const [tx, ty] = pt(v, r + 18);
       text(g, tx, ty + 4, String(v), { class: "g-tick", "text-anchor": v === 0 ? "end" : v === 100 ? "start" : "middle" });
     }
-    text(g, cx, cy - 12, String(Math.round(s.total)), { class: "g-num", "text-anchor": "middle" });
+    text(g, cx, cy - 12, String(Math.round(total)), { class: "g-num", "text-anchor": "middle" });
     text(g, cx, cy + 14, "/ 100점", { class: "g-max", "text-anchor": "middle" });
-    g.setAttribute("aria-label", `환전 점수 ${Math.round(s.total)}점, 100점 만점, ${s.label}`);
+    g.setAttribute("aria-label", `${label} ${Math.round(total)}점, 100점 만점`);
+    return col;
+  }
+
+  function renderGauge() {
+    const s = D.score;
+    const col = drawGauge($("gauge"), s.total, s.level, ZONES, "월간 점수");
 
     $("grade").innerHTML = `<span class="badge" style="background:${col}">${LEVEL_ICON[s.level]}</span>${s.label}`;
     $("advice").textContent = s.advice;
@@ -100,6 +105,46 @@
     }).join("");
     $("compose-legend").innerHTML = comps.map((c) =>
       `<span><i style="background:${css(GROUP_COLOR[c.key])}"></i>${c.name} <b>${Math.round(c.score)}</b><span class="muted">/${c.max}</span></span>`).join("");
+    renderDaily();
+  }
+
+  // ---------------------------------------------------------------- 일간 점수 + 시간대 패턴
+  function renderDaily() {
+    const d = D.intraday;
+    if (!d) return;
+    const dthr = D.daily_threshold || 85;
+    const zones = [[0, 45, "--serious"], [45, 65, "--lvl-2"], [65, dthr, "--lvl-3"], [dthr, 100, "--good"]];
+    const col = drawGauge($("dgauge"), d.total, d.level, zones, "일간 점수");
+    $("dgrade").innerHTML = `<span class="badge" style="background:${col}">${LEVEL_ICON[d.level]}</span>${d.label}`;
+    $("dadvice").textContent = d.advice;
+    const color = css("--g-short");
+    $("ditems").innerHTML = (d.items || []).map((it) => `
+      <li><span class="bd-iname">${it.name}</span>
+        <span class="bd-ibar"><i style="width:${it.max ? it.score / it.max * 100 : 0}%;background:${color}"></i></span>
+        <span class="bd-iscore">${Math.round(it.score)}<span class="muted">/${it.max}</span></span>
+        <span class="bd-idetail">${it.detail}</span></li>`).join("");
+
+    // 시간대별 평균 막대 (0~23시, 한국 시각). 음수(싼 시간대)는 아래로, 지금 시각은 강조
+    const box = $("hprof");
+    box.innerHTML = "";
+    const prof = d.profile || [];
+    const vals = prof.filter((v) => v != null);
+    if (!vals.length || !box.clientWidth) return;
+    const W = box.clientWidth, H = box.clientHeight, top = 6, bottom = 16;
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}` }, box);
+    const m = Math.max(...vals.map(Math.abs), 0.01);
+    const mid = top + (H - top - bottom) / 2, half = (H - top - bottom) / 2;
+    const bw = W / 24, nowH = +new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", hour: "numeric", hour12: false }).format(new Date());
+    el("line", { x1: 0, x2: W, y1: mid, y2: mid, stroke: css("--axis"), "stroke-width": 1 }, svg);
+    prof.forEach((v, h) => {
+      if (v == null) return;
+      const x = h * bw + 2, w = Math.max(2, bw - 4), len = Math.abs(v) / m * half;
+      const best = (d.best_hours || []).includes(h);
+      const fill = v < 0 ? css("--good") : css("--serious");
+      const r = el("rect", { x, width: w, y: v < 0 ? mid : mid - len, height: Math.max(1, len), rx: 2, fill, opacity: h === nowH ? 1 : (best ? 0.9 : 0.45) }, svg);
+      const tt = el("title", {}, r); tt.textContent = `${h}시: 하루 평균 대비 ${pm(v, 3)}%`;
+      if (h % 3 === 0 || h === nowH) text(svg, x + w / 2, H - 3, h === nowH ? `${h}시▲` : String(h), { class: h === nowH ? "hp-now" : "hp-lab", "text-anchor": "middle" });
+    });
   }
 
   // ---------------------------------------------------------------- 스파크라인
@@ -144,19 +189,27 @@
   function renderTiles() {
     const ser = D.series, s = D.score;
     $("rate").innerHTML = `${fmt(D.latest.rate)}<span class="unit">원</span>`;
-    const k = ser.t.findIndex((t) => t >= D.latest.t - DAY);
-    if (k >= 0 && k < ser.t.length - 1) {
-      const diff = D.latest.rate - ser.p[k], pct = diff / ser.p[k] * 100;
-      const cls = diff > 0 ? "up-bad" : "down-good";
-      $("rate-delta").innerHTML = `<span class="${cls}">${diff > 0 ? "▲" : "▼"} ${fmt(Math.abs(diff))}원 (${pm(pct)}%) ${diff > 0 ? "비싸짐" : "싸짐"}</span> · 24시간 전 대비`;
-    }
+    // 5분 전 · 1시간 전 · 1일 전 · 1개월 전 대비
+    const R = D.recent || {};
+    const now = (R.live && R.live.p) || D.latest.rate;
+    const rows = [["m5", "5분 전"], ["h1", "1시간 전"], ["d1", "1일 전"], ["mo1", "1개월 전"]]
+      .filter(([k]) => R[k]).map(([k, name]) => ({ name, v: R[k], diff: now - R[k].p, pct: (now - R[k].p) / R[k].p * 100 }));
+    const maxPct = Math.max(0.05, ...rows.map((r) => Math.abs(r.pct)));
+    $("recent").innerHTML = rows.map((r) => {
+      const up = r.diff > 0, cls = up ? "up-bad" : "down-good", mins = Math.round(((R.live ? R.live.t : D.latest.t) - r.v.t) / 60);
+      const ago = r.name === "5분 전" && Math.abs(mins - 5) > 2 ? ` (실제 ${mins}분 전)` : "";
+      return `<li><span class="when">${r.name}<small>${kTime(r.v.t)}${ago}</small></span>
+        <span class="px">${fmt(r.v.p)}</span>
+        <span class="chg ${cls}"><i class="bar" style="width:${Math.abs(r.pct) / maxPct * 60}px;background:currentColor;opacity:.6"></i>${up ? "▲" : "▼"} ${fmt(Math.abs(r.diff))} (${pm(r.pct)}%)</span></li>`;
+    }).join("");
+    if (R.live) $("rate").innerHTML = `${fmt(R.live.p)}<span class="unit">원</span>`;
     const i7 = ser.t.findIndex((t) => t >= D.latest.t - 7 * DAY);
     spark($("spark-7d"), ser.t.slice(i7), ser.p.slice(i7));
     const gen = Date.parse(D.generated_at) / 1000;
     const mk = marketStatus();
     const stale = mk.closed ? ` · <b>주말 휴장</b>`
       : (Date.now() / 1000 - D.latest.t > 6 * 3600 ? ` · <span class="up-bad">6시간 넘게 갱신 없음</span>` : "");
-    $("rate-time").innerHTML = `시세 기준 ${dual(D.latest.t)}${stale}<br>최근 7일 · 업데이트 ${kTime(gen)}`;
+    $("rate-time").innerHTML = `▲ 그때보다 지금이 비쌈 · ▼ 지금이 쌈<br>시세 기준 ${dual(D.recent && D.recent.live ? D.recent.live.t : D.latest.t)}${stale}<br>그래프는 최근 7일 · 업데이트 ${kTime(gen)}`;
     const m = $("market");
     m.hidden = !mk.closed;
     if (mk.closed) {
@@ -384,13 +437,14 @@
     }
     const x0 = ts[0], x1 = tLast;
     const si0 = bisect(D.series.t, x0);
-    const sc = { t: D.series.t.slice(si0), v: D.series.score.slice(si0) };
+    const sc = { t: D.series.t.slice(si0), v: D.series.score.slice(si0), d: (D.series.dscore || []).slice(si0) };
     const hana = $("show-hana").checked ? D.hana_history.filter((h) => h.t >= x0) : [];
     const sigs = D.signals.filter((s) => s.t >= x0);
     return { ts, ps, ma, x0, x1, sc, hana, sigs, reg: regression(ts, ps) };
   }
 
   function renderCharts() {
+    if ($("price-chart").clientWidth < 200) return;  // 화면에 아직 보이지 않음(숨은 탭 등) — 크기가 잡히면 resize 때 다시 그림
     const v = visibleData();
     state.v = v;
     const st = D.score.stats;
@@ -446,6 +500,7 @@
     const firstS = v.sc.v.findIndex((x) => x != null);
     if (firstS >= 0) {
       el("path", { d: dS + `L${scc.sx(v.sc.t[v.sc.t.length - 1])},${scc.sy(0)}L${scc.sx(v.sc.t[firstS])},${scc.sy(0)}Z`, fill: css("--s-rate-wash") }, s2);
+      if (sc_has_daily(v)) line(s2, pathD(v.sc.t, v.sc.d, scc.sx, scc.sy), css("--g-short"), 1.5);
       line(s2, dS, css("--s-rate"), 2);
       const ls = v.sc.v[v.sc.v.length - 1];
       if (ls != null) {
@@ -466,6 +521,8 @@
     renderLegend(v);
     attachHover();
   }
+
+  const sc_has_daily = (v) => v.sc.d && v.sc.d.some((x) => x != null);
 
   function renderLegend(v) {
     const slope = v.reg ? v.reg.slope : 0;
@@ -499,7 +556,8 @@
       const t = v.x0 + (x - pc.M.l) / pc.pw * (v.x1 - v.x0);
       const i = nearest(v.ts, t), ti = v.ts[i];
       const si = nearest(v.sc.t, ti);
-      const score = v.sc.t.length && Math.abs(v.sc.t[si] - ti) < (days === 0 ? DAY : 7200) ? v.sc.v[si] : null;
+      const near = v.sc.t.length && Math.abs(v.sc.t[si] - ti) < (days === 0 ? DAY : 7200);
+      const score = near ? v.sc.v[si] : null, dscore = near && v.sc.d ? v.sc.d[si] : null;
       const X = pc.sx(ti);
       for (const l of layers) { l.ln.setAttribute("x1", X); l.ln.setAttribute("x2", X); }
       layers[0].dt.setAttribute("cx", X); layers[0].dt.setAttribute("cy", pc.sy(v.ps[i]));
@@ -517,7 +575,8 @@
         <div class="tt-row"><span><i class="key-line" style="border-color:${css("--s-rate")}"></i>환율</span><b>${fmt(v.ps[i])}원</b></div>
         <div class="tt-row"><span><i class="key-line" style="border-color:${css("--s-ma")}"></i>7일 평균</span><b>${fmt(v.ma[i])}</b></div>
         ${hanaRow}
-        <div class="tt-row"><span>환전 점수</span><b>${score == null ? "–" : Math.round(score) + "점"}</b></div>`;
+        <div class="tt-row"><span><i class="key-line" style="border-color:${css("--s-rate")}"></i>월간 점수</span><b>${score == null ? "–" : Math.round(score) + "점"}</b></div>
+        <div class="tt-row"><span><i class="key-line" style="border-color:${css("--g-short")}"></i>일간 점수</span><b>${dscore == null ? "–" : Math.round(dscore) + "점"}</b></div>`;
       tip.hidden = false;
       const wr = wrap.getBoundingClientRect();
       const tw = tip.offsetWidth;
@@ -563,6 +622,17 @@
       </div>`;
     }).join("");
 
+    const DY = BT.daily;
+    if (DY && DY.buckets) {
+      $("bt-daily-wrap").hidden = false;
+      $("bt-daily-sub").textContent = `일간 점수 ${DY.threshold}점↑ 첫 시각에 환전하면 그날 평균보다 ${pm(DY.vs_day_avg_pct, 3)}% (±${DY.stderr_pct.toFixed(3)}, £1,000당 ${DY.krw_per_1000gbp >= 0 ? "+" : "−"}${won(Math.abs(DY.krw_per_1000gbp))}원) · ${DY.days}일 중 ${DY.signal_days}일 신호. 50%보다 높을수록 "그때 사길 잘했다".`;
+      $("bt-daily").innerHTML = DY.buckets.filter((b) => b.n).map((b) => {
+        const p = b.later_higher_pct, color = css(p >= 50 ? "--good" : "--serious");
+        return `<div class="bar-row"><span class="lab">${b.name}<small>${b.n.toLocaleString()}시간</small></span>
+          <div class="trk"><i style="left:0;width:${p}%;background:${color};opacity:.85"></i><span class="mid" style="left:50%"></span>
+          <span class="val" style="left:8px;color:#fff">${Math.round(p)}%</span></div></div>`;
+      }).join("");
+    }
     const spread = Math.max(...rows.map((s) => Math.abs(s.vs_avg_pct)));
     const h = D.hana;
     const fee = h && h.cash_buy ? `하나은행 현찰 수수료(약 ${((h.cash_buy - h.base) / h.base * 100).toFixed(1)}%)나 송금 수수료(약 ${((h.send - h.base) / h.base * 100).toFixed(1)}%)가` : "은행 수수료(1~2%)가";
@@ -586,64 +656,52 @@
 
   function renderAlert() {
     const A = D.alert || {};
-    const thr = A.threshold || D.threshold;
+    const mthr = A.threshold || D.threshold, dthr = A.daily_threshold || D.daily_threshold || 85;
     const stat = (k, v, s, cls = "") => `<div class="al-stat ${cls}"><p class="k">${k}</p><p class="v">${v}</p><p class="s">${s}</p></div>`;
-    const lm = A.live_max, la = A.last_alert, err = A.last_error;
+    const last = (la, thr) => la ? `${la.date.slice(5).replace("-", "/")} · ${Math.round(la.score)}점` : "아직 없음";
+    const peak = (lm) => lm ? `${Math.round(lm.score)}점` : "–";
+    const au = A.audience || {};
     $("al-stats").innerHTML =
-      stat("실시간 감시 시작", A.live_since ? kTime(liveSince()) : "–", "이전 그래프 점수는 과거 재계산값") +
-      stat("감시 이후 최고 점수", lm ? `${Math.round(lm.score)}점` : "–", lm ? `${kTime(lm.t)} 한국 · 알림 기준 ${thr}점` : `알림 기준 ${thr}점`) +
-      stat("마지막 알림 메일", la ? `${la.date.slice(5).replace("-", "/")} · ${Math.round(la.score)}점` : "아직 없음", la ? `1파운드 ${won(la.rate)}원` : `${thr}점을 넘으면 발송`) +
-      (err
-        ? stat("⚠ 메일 발송 실패", kTime(Date.parse(err.at) / 1000), err.message.slice(0, 60), "warn")
-        : stat("다음 알림", A.armed === false ? "대기 (이미 보냄)" : "준비됨", A.armed === false ? `${A.rearm_below}점 아래로 내려가거나 다음 달에 다시` : `${thr}점을 넘으면 바로 발송`));
-
-    const cur = A.recipients || [];
-    $("al-count").textContent = cur.length ? `· ${cur.length}명` : "";
-    $("al-current").innerHTML = cur.length ? cur.map((a) => `<li>${a}</li>`).join("") : `<li>아직 정보가 없습니다 (다음 실행 때 표시)</li>`;
-    $("al-test").href = `https://github.com/${repoPath()}/actions/workflows/collect.yml`;
+      stat("월간 알림", last(A.last_alert), `기준 ${mthr}점 · 감시 이후 최고 ${peak(A.live_max)}`) +
+      stat("일간 알림", last(A.daily_last_alert), `기준 ${dthr}점 · 감시 이후 최고 ${peak(A.daily_live_max)}`) +
+      stat("받는 사람", `${(au.admins || 0) + (au.subscribers || 0)}명`, `월간 ${(au.admins || 0) + (au.monthly || 0)}명 · 일간 ${(au.admins || 0) + (au.daily || 0)}명`) +
+      (A.last_error
+        ? stat("⚠ 최근 오류", kTime(Date.parse(A.last_error.at) / 1000), A.last_error.message.slice(0, 60), "warn")
+        : stat("실시간 감시 시작", A.live_since ? kTime(liveSince()) : "–", "그 전 그래프 점수는 과거 재계산값"));
+    $("thr-m").textContent = mthr;
+    $("thr-d").textContent = dthr;
   }
 
-  function initRecipients() {
-    const KEY = "fx-alert-recipients";
-    const valid = (s) => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(s);
-    let list = [];
-    try { list = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { list = []; }
-    const msg = (t, err) => { $("al-msg").textContent = t; $("al-msg").classList.toggle("err", !!err); };
-    const draw = () => {
-      $("al-list").innerHTML = list.map((a, i) => `<li>${a.replace(/</g, "&lt;")}<button type="button" data-i="${i}" aria-label="${a} 삭제">×</button></li>`).join("");
-      $("al-save").disabled = !list.length;
-      try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) { /* 저장 불가 브라우저 */ }
-    };
-    const add = () => {
-      const parts = $("al-input").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
-      if (!parts.length) return;
-      const bad = parts.filter((p) => !valid(p));
-      if (bad.length) return msg(`올바른 메일 주소가 아닙니다: ${bad.join(", ")}`, true);
-      let added = 0;
-      for (const p of parts) if (!list.includes(p.toLowerCase())) { list.push(p.toLowerCase()); added++; }
-      $("al-input").value = "";
-      msg(added ? `${added}개 추가했습니다. 총 ${list.length}개` : "이미 목록에 있는 주소입니다");
-      draw();
-    };
-    $("al-add-btn").addEventListener("click", add);
-    $("al-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
-    $("al-list").addEventListener("click", (e) => {
-      const b = e.target.closest("button"); if (!b) return;
-      list.splice(+b.dataset.i, 1); draw(); msg(`삭제했습니다. 총 ${list.length}개`);
-    });
-    $("al-save").addEventListener("click", async () => {
-      const value = list.join(",");
-      let copied = false;
-      try { await navigator.clipboard.writeText(value); copied = true; } catch (e) {
-        const ta = document.createElement("textarea"); ta.value = value; document.body.appendChild(ta); ta.select();
-        try { copied = document.execCommand("copy"); } catch (e2) { copied = false; }
-        ta.remove();
+  function initSubscribe() {
+    const A = D.alert || {};
+    const api = A.subscribe_api || "";
+    const msg = (t, kind) => { const m = $("sub-msg"); m.textContent = t; m.className = "al-msg" + (kind ? " " + kind : ""); };
+    if (!api) {
+      $("sub-btn").disabled = true;
+      msg("알림 신청 서버를 준비 중입니다. 곧 열립니다.");
+      return;
+    }
+    $("sub-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = $("sub-email").value.trim();
+      const monthly = $("opt-monthly").checked, daily = $("opt-daily").checked;
+      if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return msg("메일 주소를 확인해 주세요.", "err");
+      if (!monthly && !daily) return msg("받을 알림을 하나 이상 골라 주세요.", "err");
+      $("sub-btn").disabled = true;
+      msg("신청하는 중…");
+      try {
+        // Content-Type 을 지정하지 않으면(text/plain) 브라우저가 사전 확인 요청 없이 바로 보낸다
+        const res = await fetch(api, { method: "POST", body: JSON.stringify({ email, monthly, daily, website: $("sub-website").value }) });
+        const out = await res.json();
+        if (out.ok && out.status === "already") msg("이미 같은 알림을 받고 있는 주소입니다.", "ok");
+        else if (out.ok) { msg("신청이 접수됐습니다. 관리자가 승인하면 안내 메일이 갑니다.", "ok"); $("sub-email").value = ""; }
+        else msg({ invalid_email: "메일 주소를 확인해 주세요.", no_option: "받을 알림을 하나 이상 골라 주세요.", busy: "신청이 많아 잠시 뒤 다시 시도해 주세요." }[out.error] || "신청하지 못했습니다. 잠시 뒤 다시 시도해 주세요.", "err");
+      } catch (err) {
+        msg("서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.", "err");
+      } finally {
+        $("sub-btn").disabled = false;
       }
-      window.open(`https://github.com/${repoPath()}/settings/secrets/actions/ALERT_TO`, "_blank", "noopener");
-      msg(copied ? `${list.length}개 주소를 복사했습니다. 열린 GitHub 화면의 Value 칸에 붙여넣고 Update secret을 누르세요.`
-        : `복사가 안 됐습니다. 이 내용을 직접 붙여넣으세요: ${value}`, !copied);
     });
-    draw();
   }
 
   // ---------------------------------------------------------------- 시작
@@ -659,7 +717,7 @@
   renderClocks();
   setInterval(renderClocks, 30000);
   initConvert();
-  initRecipients();
+  initSubscribe();
   renderAll();
   $("ranges").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;

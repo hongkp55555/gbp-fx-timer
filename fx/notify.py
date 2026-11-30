@@ -92,91 +92,139 @@ def toss_rates(snapshot: dict) -> dict:
     }
 
 
-def _body(snapshot: dict) -> tuple[str, str]:
-    s = snapshot["score"]
-    rate = snapshot["latest"]["rate"]
+def _rates_block(snapshot: dict) -> str:
     hana = snapshot.get("hana") or {}
-    url = os.environ.get("DASHBOARD_URL", "")
-    rows = "".join(
-        f"<tr><td style='padding:4px 12px 4px 0;color:#555'>{c['name']}</td>"
-        f"<td style='padding:4px 12px 4px 0'><b>{c['score']:.0f}</b> / {c['max']}</td>"
-        f"<td style='padding:4px 0;color:#777;font-size:13px'>{c['detail']}</td></tr>"
-        for c in s["components"]
-    )
-    hana_line = ""
+    out = ""
     if hana.get("cash_buy"):
-        hana_line = (
-            f"<p style='margin:4px 0;color:#444'>하나은행 현찰 살 때 <b>{hana['cash_buy']:,.2f}원</b>"
-            f" · 송금 보낼 때 <b>{hana['send']:,.2f}원</b></p>"
-        )
+        out += (f"<p style='margin:4px 0;color:#444'>하나은행 현찰 살 때 <b>{hana['cash_buy']:,.2f}원</b>"
+                f" · 송금 보낼 때 <b>{hana['send']:,.2f}원</b></p>")
     tr = toss_rates(snapshot)
     tc = snapshot.get("toss", {})
     gbp, krw = tc.get("gbp_amount", 1000), tc.get("krw_amount", 1000000)
     for key, name in (("exchange", "토스 환전"), ("remit", "토스 송금")):
         r = tr[key]
-        hana_line += (
-            f"<p style='margin:4px 0;color:#444'>{name} (우대 {r['pref']:.0f}%, 추정) "
-            f"<b>£{gbp:,} = {gbp * r['rate']:,.0f}원</b> · <b>{krw:,}원 = £{krw / r['rate']:,.2f}</b></p>"
-        )
+        out += (f"<p style='margin:4px 0;color:#444'>{name} (우대 {r['pref']:.0f}%, 추정) "
+                f"<b>£{gbp:,} = {gbp * r['rate']:,.0f}원</b> · <b>{krw:,}원 = £{krw / r['rate']:,.2f}</b></p>")
+    return out
+
+
+def _body(snapshot: dict, kind: str = "monthly", unsub: str | None = None) -> tuple[str, str, str]:
+    """(제목, HTML, 텍스트). kind: 'monthly' = 월간 점수 알림, 'daily' = 일간(오늘 중 시점) 알림."""
+    m, d = snapshot["score"], snapshot.get("intraday") or {}
+    rate = snapshot["latest"]["rate"]
+    url = os.environ.get("DASHBOARD_URL", "")
+    main = m if kind == "monthly" else d
+    title = "월간 점수 · 이번 달 중 오늘이 좋은 날인가" if kind == "monthly" else "일간 점수 · 오늘 중 지금이 좋은 시각인가"
+    items = main.get("components") or main.get("items") or []
+    rows = "".join(
+        f"<tr><td style='padding:4px 12px 4px 0;color:#555'>{c['name']}</td>"
+        f"<td style='padding:4px 12px 4px 0'><b>{c['score']:.0f}</b> / {c['max']}</td>"
+        f"<td style='padding:4px 0;color:#777;font-size:13px'>{c['detail']}</td></tr>"
+        for c in items
+    )
+    other = (f"일간 점수(오늘 중 지금) {d['total']:.0f}점 · {d['label']}" if kind == "monthly" and d
+             else f"월간 점수(이번 달 중 오늘) {m['total']:.0f}점 · {m['label']}")
+    best = ""
+    if kind == "daily" and d.get("best_hours"):
+        best = f"<p style='margin:4px 0;color:#444'>최근 90일 평균으로 싼 편이던 시각(한국): <b>{', '.join(f'{h}시' for h in d['best_hours'])}</b></p>"
     link = f"<p><a href='{url}'>대시보드에서 그래프 보기 →</a></p>" if url else ""
+    foot = (f"<p style='color:#999;font-size:12px'>이 알림을 원치 않으면 <a href='{unsub}'>수신 거부</a>를 누르세요.</p>"
+            if unsub else "<p style='color:#999;font-size:12px'>관리자 주소(ALERT_TO)로 받는 알림입니다.</p>")
     html = f"""
 <div style="font-family:'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:560px">
-  <p style="margin:0;color:#888;font-size:13px">GBP 환전 타이밍 알림</p>
-  <h1 style="margin:4px 0 0;font-size:44px">{s['total']:.0f}<span style="font-size:20px;color:#888"> / 100</span></h1>
-  <p style="margin:2px 0 12px;font-size:18px"><b>{s['label']}</b></p>
+  <p style="margin:0;color:#888;font-size:13px">GBP 환전 타이밍 · {title}</p>
+  <h1 style="margin:4px 0 0;font-size:44px">{main['total']:.0f}<span style="font-size:20px;color:#888"> / 100</span></h1>
+  <p style="margin:2px 0 12px;font-size:18px"><b>{main['label']}</b></p>
   <p style="margin:4px 0">현재 시세 <b>1 GBP = {rate:,.2f}원</b></p>
   <p style="margin:4px 0;color:#888;font-size:13px">시세 기준 {dual_time(snapshot['latest']['t'])}</p>
-  {hana_line}
-  <p style="color:#444">{s['advice']}</p>
-  <table style="border-collapse:collapse;margin:8px 0 16px">{rows}</table>
+  {_rates_block(snapshot)}
+  {best}
+  <p style="color:#444">{main['advice']}</p>
+  <table style="border-collapse:collapse;margin:8px 0 12px">{rows}</table>
+  <p style="margin:4px 0 12px;color:#666;font-size:13px">참고: {other}</p>
   {link}
   <p style="color:#999;font-size:12px">점수는 과거 시세 패턴에 근거한 참고 지표이며, 앞으로의 환율을 보장하지 않습니다.</p>
+  {foot}
 </div>"""
-    text = f"환전 점수 {s['total']:.0f}/100 ({s['label']}) · 1 GBP = {rate:,.2f}원\n{s['advice']}\n{url}"
-    return html, text
+    tag = "환전 알림" if kind == "monthly" else "오늘의 환전 시각"
+    subject = f"[{tag}] {main['total']:.0f}점 · {main['label']} · 1파운드 {rate:,.0f}원"
+    text = f"{title}\n{main['total']:.0f}/100 ({main['label']}) · 1 GBP = {rate:,.2f}원\n{main['advice']}\n{url}"
+    if unsub:
+        text += f"\n수신 거부: {unsub}"
+    return subject, html, text
 
 
 def recipients() -> list[str]:
-    """ALERT_TO 에 쉼표(또는 줄바꿈·세미콜론)로 적은 주소 목록."""
+    """ALERT_TO(관리자) 에 쉼표·세미콜론·줄바꿈으로 적은 주소 목록. 관리자는 두 종류 알림을 모두 받는다."""
     raw = os.environ.get("ALERT_TO", "")
     out = []
     for part in raw.replace(";", ",").replace("\n", ",").split(","):
-        a = part.strip()
+        a = part.strip().lower()
         if a and "@" in a and a not in out:
             out.append(a)
     return out
 
 
-def masked_recipients() -> list[str]:
-    """공개 대시보드에 보여줄 가린 주소 (예: h•••@gmail.com). 전체 주소는 GitHub Secret 에만 있다."""
-    res = []
+def fetch_subscribers(api_url: str | None = None, key: str | None = None) -> tuple[list[dict], str | None]:
+    """승인된 구독자 목록을 구독 관리 서버(Google Apps Script)에서 받는다.
+
+    반환: ([{"email", "monthly", "daily", "unsub"}], 오류메시지 또는 None). 서버가 설정되지 않았으면 ([], None).
+    """
+    api_url = api_url or os.environ.get("SUBSCRIBE_API", "")
+    key = key or os.environ.get("SUBSCRIBERS_KEY", "")
+    if not (api_url and key):
+        return [], None
+    import json
+    import urllib.parse
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"{api_url}?action=list&key={urllib.parse.quote(key)}", headers={"User-Agent": "gbp-fx-timer"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if not data.get("ok"):
+            return [], f"구독자 목록 거부됨: {data.get('error')}"
+        subs = [s for s in data.get("subscribers", []) if "@" in str(s.get("email", ""))]
+        return subs, None
+    except Exception as exc:
+        return [], f"구독자 목록 실패: {type(exc).__name__}: {str(exc)[:150]}"
+
+
+def audience(kind: str, subs: list[dict]) -> list[dict]:
+    """알림 종류별 받는 사람: 관리자 전원 + 그 종류를 고른 구독자. 같은 주소는 한 번만."""
+    out, seen = [], set()
     for a in recipients():
-        local, _, domain = a.partition("@")
-        res.append(f"{local[:1]}•••@{domain}")
-    return res
+        out.append({"email": a, "unsub": None})
+        seen.add(a)
+    for s in subs:
+        e = str(s["email"]).lower()
+        if s.get(kind) and e not in seen:
+            out.append({"email": e, "unsub": s.get("unsub")})
+            seen.add(e)
+    return out
 
 
-def send_alert(snapshot: dict, subject: str | None = None) -> bool:
+def send_alert(snapshot: dict, kind: str = "monthly", to: list[dict] | None = None, subject: str | None = None) -> int:
+    """알림 메일 발송. 사람마다 따로 보낸다(각자 수신 거부 링크가 달라서). 보낸 통수를 반환."""
     user = os.environ.get("GMAIL_USER")
     pw = os.environ.get("GMAIL_APP_PASSWORD")
-    to_list = recipients()
-    if not (user and pw and to_list):
-        print("[mail] GMAIL_USER / GMAIL_APP_PASSWORD / ALERT_TO 가 설정되지 않아 메일을 건너뜁니다.")
-        return False
-
-    s = snapshot["score"]
-    rate = snapshot["latest"]["rate"]
-    html, text = _body(snapshot)
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject or f"[환전 알림] {s['total']:.0f}점 · {s['label']} · 1파운드 {rate:,.0f}원"
-    msg["From"] = f"GBP 환전 타이밍 <{user}>"
-    # 받는 사람끼리 서로의 주소가 보이지 않도록 To 에는 보내는 주소만 넣고, 실제 수신자는 숨은 참조로 보낸다.
-    msg["To"] = user
-    msg.attach(MIMEText(text, "plain", "utf-8"))
-    msg.attach(MIMEText(html, "html", "utf-8"))
-
+    to = to if to is not None else [{"email": a, "unsub": None} for a in recipients()]
+    if not (user and pw and to):
+        print("[mail] GMAIL_USER / GMAIL_APP_PASSWORD / 받는 사람이 없어 메일을 건너뜁니다.")
+        return 0
+    sent = 0
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as smtp:
         smtp.login(user, pw.replace(" ", ""))
-        smtp.sendmail(user, to_list, msg.as_string())
-    print(f"[mail] 발송 완료 → {len(to_list)}명")
-    return True
+        for r in to:
+            subj, html, text = _body(snapshot, kind, r.get("unsub"))
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject or subj
+            msg["From"] = f"GBP 환전 타이밍 <{user}>"
+            msg["To"] = r["email"]
+            if r.get("unsub"):
+                msg["List-Unsubscribe"] = f"<{r['unsub']}>"
+            msg.attach(MIMEText(text, "plain", "utf-8"))
+            msg.attach(MIMEText(html, "html", "utf-8"))
+            smtp.sendmail(user, [r["email"]], msg.as_string())
+            sent += 1
+    print(f"[mail] {kind} 발송 완료 → {sent}명")
+    return sent

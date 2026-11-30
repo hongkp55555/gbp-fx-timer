@@ -44,6 +44,33 @@ def fetch_yahoo_hourly(symbol: str, range_: str = "5d") -> dict[int, float]:
     return out
 
 
+def fetch_yahoo_recent(symbol: str) -> dict | None:
+    """수집 시점의 실시간 시세와 그 5분 전 시세 (Yahoo 5분 봉).
+
+    외환 1분 봉은 실제로 5분 간격으로만 값이 있어서 5분 봉을 쓴다.
+    반환: {"live": {"t", "p"}, "m5": {"t", "p"}}
+    """
+    try:
+        data = _get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=5m&range=1d")
+        res = data["chart"]["result"][0]
+        pts = [(t, float(c)) for t, c in zip(res.get("timestamp") or [], res["indicators"]["quote"][0].get("close") or []) if c is not None]
+        meta = res.get("meta", {})
+        live_t = meta.get("regularMarketTime") or (pts[-1][0] if pts else None)
+        live_p = meta.get("regularMarketPrice") or (pts[-1][1] if pts else None)
+        if not (live_t and live_p and pts):
+            return None
+        # 실시간 시각보다 5분 전에 가장 가까운 5분 봉 (실시간 값 자체는 제외)
+        cands = [pt for pt in pts if pt[0] < live_t - 60]
+        m5 = min(cands, key=lambda pt: abs(pt[0] - (live_t - 300))) if cands else None
+        return {
+            "live": {"t": int(live_t), "p": round(float(live_p), 4)},
+            "m5": {"t": int(m5[0]), "p": round(m5[1], 4)} if m5 else None,
+        }
+    except Exception as exc:
+        print(f"[yahoo 5m] 실패: {exc}")
+        return None
+
+
 def _num(s) -> float | None:
     if s in (None, ""):
         return None

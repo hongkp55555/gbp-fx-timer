@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import os
 from datetime import datetime, timezone
@@ -54,7 +55,7 @@ def daily_closes(ts: list[int], ps: list[float]) -> tuple[list[int], list[float]
     return [t for t, _ in pairs], [p for _, p in pairs]
 
 
-def build_snapshot(cfg: dict, rates: dict[int, float], hana_now: dict | None) -> dict:
+def build_snapshot(cfg: dict, rates: dict[int, float], hana_now: dict | None, recent: dict | None = None) -> dict:
     ts = sorted(rates)
     ps = [rates[t] for t in ts]
     scorer = Scorer(ts, ps, cfg)
@@ -63,19 +64,41 @@ def build_snapshot(cfg: dict, rates: dict[int, float], hana_now: dict | None) ->
     if now_score is None:
         raise SystemExit("데이터가 부족해 점수를 계산할 수 없습니다 (최소 5일치 필요).")
 
+    intraday = scorer.daily_score(last, detail=True)
+
     start = scorer._start(last, cfg["chart_days"] * DAY)
-    series_t, series_p, series_s = [], [], []
+    series_t, series_p, series_s, series_d = [], [], [], []
     signals = []
     thr = cfg["alert_threshold"]
     gate = notify.SignalGate(thr, cfg["alert_rearm_below"])
     for i in range(start, last + 1):
         s = scorer.score(i)
         val = s["total"] if s else None
+        ds = scorer.daily_score(i)
         series_t.append(ts[i])
         series_p.append(ps[i])
         series_s.append(val)
+        series_d.append(ds["total"] if ds else None)
         if val is not None and gate.step(ts[i], val):
             signals.append({"t": ts[i], "p": ps[i], "score": val})
+
+    # 한 달 전 · 하루 전 · 1시간 전 · 5분 전 시세 (실시간 시세 시각 기준)
+    rec = recent or {}
+    live = rec.get("live") or {"t": ts[last], "p": ps[last]}
+
+    def before(sec: int) -> dict | None:
+        """live 시각보다 sec 초 전에 가장 가까운 시세. 1시간 봉의 종가는 그 시간이 끝나는 시점(시작+1시간)의 값이다."""
+        target = live["t"] - sec
+        k = bisect.bisect_left(ts, target - 3600)
+        best = None
+        for j in (k - 1, k, k + 1):
+            if 0 <= j < last:  # 마지막 봉은 진행 중(실시간 값)이라 제외
+                end = ts[j] + 3600
+                if best is None or abs(end - target) < abs(ts[best] + 3600 - target):
+                    best = j
+        return {"t": ts[best] + 3600, "p": ps[best]} if best is not None else None
+
+    recent_out = {"live": live, "m5": rec.get("m5"), "h1": before(3600), "d1": before(DAY), "mo1": before(30 * DAY)}
 
     dt, dp = daily_closes(ts, ps)
 
@@ -106,8 +129,11 @@ def build_snapshot(cfg: dict, rates: dict[int, float], hana_now: dict | None) ->
         "threshold": thr,
         "latest": {"t": ts[last], "rate": ps[last]},
         "score": now_score,
+        "intraday": intraday,
+        "daily_threshold": cfg.get("daily_alert_threshold", 85),
+        "recent": recent_out,
         "hana": hana_now,
-        "series": {"t": series_t, "p": series_p, "score": series_s},
+        "series": {"t": series_t, "p": series_p, "score": series_s, "dscore": series_d},
         "daily": {"t": dt, "p": dp},
         "hana_history": hana_hist,
         "signals": signals,
@@ -133,60 +159,84 @@ def main() -> None:
     cfg = load_config()
     rates = update_rates(cfg)
     hana = update_hana(cfg)
-    snap = build_snapshot(cfg, rates, hana)
-    sc = snap["score"]
-    print(f"[score] {sc['total']} / 100 · {sc['label']} · 1 GBP = {snap['latest']['rate']:,.2f}원")
+    recent = sources.fetch_yahoo_recent(cfg["yahoo_symbol"])
+    snap = build_snapshot(cfg, rates, hana, recent)
+    sc, ds = snap["score"], snap["intraday"] or {"total": 0, "label": "–"}
+    print(f"[score] 월간 {sc['total']} ({sc['label']}) · 일간 {ds['total']} ({ds['label']}) · 1 GBP = {snap['latest']['rate']:,.2f}원")
 
     state = storage.load_state()
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(timezone.utc)
+    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     state.setdefault("live_since", now_iso)  # 실시간 감시를 시작한 시각 (이전 점수는 과거 데이터로 재계산한 값)
+    # 시세가 2시간 넘게 멈춰 있으면(주말 휴장 등) 일간 알림은 보내지 않는다
+    market_open = now.timestamp() - snap["recent"]["live"]["t"] < 2 * 3600
+
+    subs, sub_err = notify.fetch_subscribers(cfg.get("subscribe_api_url") or None)
+    if sub_err:
+        print(f"[subs] {sub_err}")
+    errors = [sub_err] if sub_err else []
+
+    def send(kind: str, subject: str | None = None, admins_only: bool = False) -> bool:
+        to = notify.audience(kind, [] if admins_only else subs)
+        try:
+            return notify.send_alert(snap, kind=kind, to=to, subject=subject) > 0
+        except Exception as exc:  # 앱 비밀번호 만료, Gmail 일시 오류 등 — 실행은 멈추지 않고 기록
+            print(f"[mail] 발송 실패: {exc}")
+            errors.append(f"메일 발송 실패: {type(exc).__name__}: {str(exc)[:150]}")
+            return False
 
     if args.test_email:
-        _send(snap, state, now_iso, subject=f"[테스트] 환전 알림 메일 설정 확인 · 현재 {sc['total']:.0f}점")
+        send("monthly", subject=f"[테스트] 환전 알림 메일 설정 확인 · 월간 {sc['total']:.0f}점 · 일간 {ds['total']:.0f}점", admins_only=True)
     elif not args.no_email:
-        gate = notify.SignalGate(
-            cfg["alert_threshold"], cfg["alert_rearm_below"],
-            armed=state.get("armed", True), last_month=state.get("last_alert", {}).get("date", "")[:7],
-        )
-        fire = gate.step(snap["latest"]["t"], sc["total"])
-        if fire:
-            if _send(snap, state, now_iso):
+        # 월간 알림: 80점↑ 한 번, 60점 아래로 내려가거나 새 달이면 다시
+        gate = notify.SignalGate(cfg["alert_threshold"], cfg["alert_rearm_below"],
+                                 armed=state.get("armed", True), last_month=state.get("last_alert", {}).get("date", "")[:7])
+        if gate.step(snap["latest"]["t"], sc["total"]):
+            if send("monthly"):
                 state["last_alert"] = {"date": notify.kst_date(), "t": snap["latest"]["t"], "score": sc["total"], "rate": snap["latest"]["rate"]}
             else:
-                gate.armed = True  # 메일 설정이 안 됐거나 실패하면 다음 실행 때 다시 시도
+                gate.armed = True
         state["armed"] = gate.armed
+        # 일간 알림: 한국 날짜 기준 하루 한 번, 시장이 열려 있을 때만
+        today = notify.kst_date()
+        if market_open and snap["intraday"] and ds["total"] >= cfg.get("daily_alert_threshold", 85) \
+                and state.get("daily_last_alert", {}).get("date") != today:
+            if send("daily"):
+                state["daily_last_alert"] = {"date": today, "t": snap["latest"]["t"], "score": ds["total"], "rate": snap["latest"]["rate"]}
+        for key, val in (("live_max", sc["total"]), ("daily_live_max", ds["total"])):
+            if market_open and val > state.get(key, {}).get("score", -1):
+                state[key] = {"score": val, "t": snap["latest"]["t"]}
         state["last_score"] = sc["total"]
-        lm = state.get("live_max", {})
-        if sc["total"] > lm.get("score", -1):
-            state["live_max"] = {"score": sc["total"], "t": snap["latest"]["t"]}
+        if errors:
+            state["last_error"] = {"at": now_iso, "message": " / ".join(errors)}
+        else:
+            state.pop("last_error", None)
 
     snap["alert"] = {
         "threshold": cfg["alert_threshold"],
+        "daily_threshold": cfg.get("daily_alert_threshold", 85),
         "rearm_below": cfg["alert_rearm_below"],
         "armed": state.get("armed", True),
         "live_since": state["live_since"],
         "live_max": state.get("live_max"),
+        "daily_live_max": state.get("daily_live_max"),
         "last_alert": state.get("last_alert"),
+        "daily_last_alert": state.get("daily_last_alert"),
         "last_error": state.get("last_error"),
-        "recipients": notify.masked_recipients(),
+        "subscribe_api": cfg.get("subscribe_api_url", ""),
+        # 공개 페이지라 주소는 내보내지 않고 인원수만
+        "audience": {
+            "admins": len(notify.recipients()),
+            "monthly": sum(1 for s in subs if s.get("monthly")),
+            "daily": sum(1 for s in subs if s.get("daily")),
+            "subscribers": len(subs),
+        },
     }
+    snap["market_open"] = market_open
     snap["repo"] = os.environ.get("GITHUB_REPOSITORY", "")
     write_dashboard_data(snap)
     if not args.no_email:
         storage.save_state(state)
-
-
-def _send(snap: dict, state: dict, now_iso: str, subject: str | None = None) -> bool:
-    """메일 발송. 실패해도 프로그램은 멈추지 않고 오류를 기록해 대시보드에 보여준다."""
-    try:
-        ok = notify.send_alert(snap, subject=subject)
-    except Exception as exc:  # 앱 비밀번호 만료, Gmail 일시 오류 등
-        print(f"[mail] 발송 실패: {exc}")
-        state["last_error"] = {"at": now_iso, "message": f"{type(exc).__name__}: {str(exc)[:200]}"}
-        return False
-    if ok:
-        state.pop("last_error", None)
-    return ok
 
 
 if __name__ == "__main__":
