@@ -1,9 +1,13 @@
 {
   "armed": true,
-  "last_score": 77.7,
+  "last_score": 76.9,
   "live_since": "2026-11-27T13:02:00Z",
   "live_max": {
     "score": 79.5,
     "t": 1796011200
+  },
+  "daily_live_max": {
+    "score": 66.4,
+    "t": 1796065200
   }
 }
