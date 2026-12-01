@@ -198,7 +198,7 @@ def audience(kind: str, subs: list[dict]) -> list[dict]:
     for s in subs:
         e = str(s["email"]).lower()
         if s.get(kind) and e not in seen:
-            out.append({"email": e, "unsub": s.get("unsub")})
+            out.append({"email": e, "unsub": s.get("unsub"), "unsub_direct": s.get("unsub_direct") or s.get("unsub")})
             seen.add(e)
     return out
 
@@ -221,7 +221,8 @@ def send_alert(snapshot: dict, kind: str = "monthly", to: list[dict] | None = No
             msg["From"] = f"GBP 환전 타이밍 <{user}>"
             msg["To"] = r["email"]
             if r.get("unsub"):
-                msg["List-Unsubscribe"] = f"<{r['unsub']}>"
+                # 메일 앱의 '구독 취소' 버튼은 서버를 직접 호출한다 (본문 링크는 대시보드 경유)
+                msg["List-Unsubscribe"] = f"<{r.get('unsub_direct') or r['unsub']}>"
             msg.attach(MIMEText(text, "plain", "utf-8"))
             msg.attach(MIMEText(html, "html", "utf-8"))
             smtp.sendmail(user, [r["email"]], msg.as_string())

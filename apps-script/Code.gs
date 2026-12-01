@@ -84,12 +84,21 @@ function doGet(e) {
     const rows = sheet_().getDataRange().getValues().slice(1).filter((r) => r[3] === 'approved');
     return json_({
       ok: true,
-      subscribers: rows.map((r) => ({ email: r[0], monthly: r[1] === true, daily: r[2] === true, unsub: unsubUrl_(r[0]) })),
+      subscribers: rows.map((r) => ({
+        email: r[0], monthly: r[1] === true, daily: r[2] === true,
+        unsub: unsubUrl_(r[0]),               // 메일 본문용 (대시보드 action.html 경유)
+        unsub_direct: unsubDirectUrl_(r[0]),  // List-Unsubscribe 헤더용 (메일 앱이 직접 호출)
+      })),
     });
   }
+  // 승인·거절·해지 결과는 format=json 이면 JSON 으로, 아니면 HTML 페이지로 돌려준다.
+  // 메일의 버튼은 대시보드의 action.html 로 연결되고, 그 페이지가 JSON 으로 이 서버를 호출한다.
+  // (브라우저에 구글 계정이 여러 개 로그인돼 있으면 script.google.com 을 직접 열 때
+  //  /u/1/ 주소로 바뀌면서 '페이지를 찾을 수 없음' 이 뜨기 때문)
+  const page_ = (title, body, ok) => q.format === 'json' ? json_({ ok: ok !== false, title: title, body: body }) : html_(title, body);
 
   if (action === 'approve' || action === 'reject') {
-    if (q.t !== sig_(action + ':' + q.id)) return page_('링크가 올바르지 않습니다', '메일에 있는 버튼을 다시 눌러 주세요.');
+    if (q.t !== sig_(action + ':' + q.id)) return page_('링크가 올바르지 않습니다', '메일에 있는 버튼을 다시 눌러 주세요.', false);
     const sh = sheet_();
     const rows = sh.getDataRange().getValues();
     for (let r = 1; r < rows.length; r++) {
@@ -102,12 +111,12 @@ function doGet(e) {
       return page_(status === 'approved' ? '승인했습니다' : '거절했습니다',
         email + (status === 'approved' ? ' 님께 승인 안내 메일을 보냈고, 다음 알림부터 함께 받습니다.' : ' 님의 신청을 거절했습니다. 신청자에게는 따로 알리지 않습니다.'));
     }
-    return page_('신청을 찾지 못했습니다', '시트에서 지워졌을 수 있습니다.');
+    return page_('신청을 찾지 못했습니다', '시트에서 지워졌을 수 있습니다.', false);
   }
 
   if (action === 'unsubscribe') {
     const email = String(q.e || '').toLowerCase();
-    if (q.t !== sig_('unsub:' + email)) return page_('링크가 올바르지 않습니다', '메일 하단의 수신 거부 링크를 다시 눌러 주세요.');
+    if (q.t !== sig_('unsub:' + email)) return page_('링크가 올바르지 않습니다', '메일 하단의 수신 거부 링크를 다시 눌러 주세요.', false);
     const sh = sheet_();
     const rows = sh.getDataRange().getValues();
     for (let r = 1; r < rows.length; r++) {
@@ -121,9 +130,8 @@ function doGet(e) {
 
 // ------------------------------------------------------------------ 메일
 function notifyAdmin_(email, monthly, daily, id, prev) {
-  const base = ScriptApp.getService().getUrl();
-  const ok = base + '?action=approve&id=' + id + '&t=' + sig_('approve:' + id);
-  const no = base + '?action=reject&id=' + id + '&t=' + sig_('reject:' + id);
+  const ok = actionUrl_('action=approve&id=' + id + '&t=' + sig_('approve:' + id));
+  const no = actionUrl_('action=reject&id=' + id + '&t=' + sig_('reject:' + id));
   const opts = [monthly ? '월간 알림' : '', daily ? '일간 알림' : ''].filter(String).join(', ');
   const btn = (href, text, bg) => '<a href="' + href + '" style="display:inline-block;padding:10px 22px;margin-right:8px;border-radius:8px;background:' + bg + ';color:#fff;text-decoration:none;font-weight:700">' + text + '</a>';
   MailApp.sendEmail({
@@ -167,8 +175,18 @@ function sig_(s) {
   const raw = Utilities.computeHmacSha256Signature(s, PROPS.getProperty('SECRET'));
   return Utilities.base64EncodeWebSafe(raw).replace(/=+$/, '').slice(0, 24);
 }
+/** 메일 버튼이 여는 주소: 대시보드의 action.html 이 이 서버를 대신 호출한다. */
+function actionUrl_(query) {
+  return PROPS.getProperty('SITE_URL') + 'action.html?' + query;
+}
+function unsubQuery_(email) {
+  return 'action=unsubscribe&e=' + encodeURIComponent(email) + '&t=' + sig_('unsub:' + email);
+}
 function unsubUrl_(email) {
-  return ScriptApp.getService().getUrl() + '?action=unsubscribe&e=' + encodeURIComponent(email) + '&t=' + sig_('unsub:' + email);
+  return actionUrl_(unsubQuery_(email));
+}
+function unsubDirectUrl_(email) {
+  return ScriptApp.getService().getUrl() + '?' + unsubQuery_(email);
 }
 function label_(st) {
   return { pending: '승인 대기', approved: '승인됨', rejected: '거절됨', unsubscribed: '수신 거부' }[st] || st;
@@ -179,7 +197,7 @@ function escape_(s) {
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
-function page_(title, body) {
+function html_(title, body) {
   return HtmlService.createHtmlOutput(
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<div style="font-family:Malgun Gothic,Apple SD Gothic Neo,sans-serif;max-width:480px;margin:48px auto;padding:0 20px">' +

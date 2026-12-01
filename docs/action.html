@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>GBP 환전 타이밍 · 알림 처리</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --mute:#6b7280; --ok:#0ca30c; --bad:#d64545; --line:#e5e7eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1218; --card:#181c24; --fg:#e8eaf0; --mute:#9aa3b2; --line:#2a303c; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; }
+  .card { max-width:460px; margin:12vh auto 0; padding:28px 26px; background:var(--card); border:1px solid var(--line); border-radius:16px; }
+  .eyebrow { color:var(--mute); font-size:13px; margin:0 0 6px; }
+  h1 { font-size:22px; margin:0 0 10px; display:flex; align-items:center; gap:10px; }
+  .dot { width:12px; height:12px; border-radius:50%; background:var(--mute); flex:none; }
+  .ok .dot { background:var(--ok); } .bad .dot { background:var(--bad); }
+  p { line-height:1.6; margin:0 0 18px; }
+  a { color:inherit; font-weight:700; }
+  .spin { animation:pulse 1s ease-in-out infinite alternate; } @keyframes pulse { to { opacity:.3; } }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <p class="eyebrow">GBP 환전 타이밍 · 알림 처리</p>
+  <h1><span class="dot spin"></span><span id="title">처리하는 중…</span></h1>
+  <p id="body">잠시만 기다려 주세요.</p>
+  <p><a href="./">대시보드로 →</a></p>
+</div>
+<script src="data.js"></script>
+<script>
+// 메일의 [승인]/[거절]/[수신 거부] 버튼이 여는 페이지.
+// 구글 계정이 여러 개 로그인된 브라우저에서 script.google.com 을 직접 열면 '페이지를 찾을 수 없음' 이 뜨므로,
+// 이 페이지가 로그인 쿠키 없이 구독 서버를 대신 호출하고 결과만 보여준다.
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const show = (ok, title, body) => {
+    $('card').className = 'card ' + (ok ? 'ok' : 'bad');
+    document.querySelector('.dot').classList.remove('spin');
+    $('title').textContent = title;
+    $('body').textContent = body;
+  };
+  const api = (window.FX_DATA && FX_DATA.alert && FX_DATA.alert.subscribe_api) || '';
+  const q = new URLSearchParams(location.search);
+  const action = q.get('action');
+  if (!api) return show(false, '알림 서버가 아직 연결되지 않았습니다', '잠시 뒤 다시 시도해 주세요.');
+  if (!['approve', 'reject', 'unsubscribe'].includes(action)) return show(false, '링크가 올바르지 않습니다', '메일에 있는 버튼을 다시 눌러 주세요.');
+  const out = new URLSearchParams({ action, format: 'json' });
+  for (const k of ['id', 'e', 't']) if (q.has(k)) out.set(k, q.get(k));
+  try {
+    const r = await fetch(api + '?' + out.toString(), { credentials: 'omit' });
+    const j = await r.json();
+    show(j.ok !== false, j.title || '처리했습니다', j.body || '');
+  } catch (err) {
+    show(false, '서버에 연결하지 못했습니다', '잠시 뒤 메일의 버튼을 다시 눌러 주세요. (' + err.message + ')');
+  }
+})();
+</script>
+</body>
+</html>
