@@ -1,6 +1,6 @@
 {
   "armed": false,
-  "last_score": 87.5,
+  "last_score": 81.0,
   "live_since": "2026-11-27T13:02:00Z",
   "live_max": {
     "score": 92.1,
@@ -21,9 +21,5 @@
     "t": 1796194800,
     "score": 90.8,
     "rate": 1723.87
-  },
-  "last_error": {
-    "at": "2026-12-02T16:24:34Z",
-    "message": "구독자 목록 실패: TimeoutError: The read operation timed out"
   }
 }
