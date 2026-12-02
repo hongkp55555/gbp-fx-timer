@@ -23,7 +23,7 @@
     "rate": 1723.87
   },
   "last_error": {
-    "at": "2026-12-02T10:36:49Z",
+    "at": "2026-12-02T13:12:28Z",
     "message": "구독자 목록 실패: TimeoutError: The read operation timed out"
   }
 }
