@@ -1,6 +1,6 @@
 {
   "armed": false,
-  "last_score": 80.4,
+  "last_score": 77.8,
   "live_since": "2026-11-27T13:02:00Z",
   "live_max": {
     "score": 92.1,
@@ -17,9 +17,9 @@
     "rate": 1726.6
   },
   "daily_last_alert": {
-    "date": "2026-12-02",
-    "t": 1796194800,
-    "score": 90.8,
-    "rate": 1723.87
+    "date": "2026-12-03",
+    "t": 1796274000,
+    "score": 88.3,
+    "rate": 1709.07
   }
 }
