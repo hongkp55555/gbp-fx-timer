@@ -5,6 +5,7 @@
 
   "alert_threshold": 80,
   "alert_rearm_below": 60,
+  "alert_further_drop_pct": 1.0,
   "daily_alert_threshold": 85,
 
   "subscribe_api_url": "https://script.google.com/macros/s/AKfycbyel19QBa-y4MhWpZ9OxsfxK7B3wzmoHKHAKadnqeVGp7w0ddD8sARbu7jzpU9k5ypQ/exec",

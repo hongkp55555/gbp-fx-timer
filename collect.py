@@ -150,6 +150,17 @@ def write_dashboard_data(snapshot: dict) -> None:
     (DOCS / "data.js").write_text(f"window.FX_DATA = {payload};\n", encoding="utf-8")
 
 
+def follow_up_due(cfg: dict, armed: bool, market_open: bool, score: float, rate: float, last: dict) -> bool:
+    """월간 알림 후속: 이미 알림을 보낸 상태(armed=False)에서 점수가 기준 이상으로 유지되고,
+    시세가 지난 알림 때보다 alert_further_drop_pct(%) 이상 더 싸졌으면 True. 하루 한 번까지."""
+    pct = cfg.get("alert_further_drop_pct", 0)
+    if armed or not market_open or not pct or not last.get("rate"):
+        return False
+    if score < cfg["alert_threshold"] or last.get("date") == notify.kst_date():
+        return False
+    return rate <= last["rate"] * (1 - pct / 100)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-email", action="store_true")
@@ -179,7 +190,7 @@ def main() -> None:
     def send(kind: str, subject: str | None = None, admins_only: bool = False) -> bool:
         to = notify.audience(kind, [] if admins_only else subs)
         try:
-            return notify.send_alert(snap, kind=kind, to=to, subject=subject) > 0
+            return notify.send_alert(snap, kind=kind, to=to, subject=subject, errors=errors) > 0
         except Exception as exc:  # 앱 비밀번호 만료, Gmail 일시 오류 등 — 실행은 멈추지 않고 기록
             print(f"[mail] 발송 실패: {exc}")
             errors.append(f"메일 발송 실패: {type(exc).__name__}: {str(exc)[:150]}")
@@ -191,11 +202,21 @@ def main() -> None:
         # 월간 알림: 80점↑ 한 번, 60점 아래로 내려가거나 새 달이면 다시
         gate = notify.SignalGate(cfg["alert_threshold"], cfg["alert_rearm_below"],
                                  armed=state.get("armed", True), last_month=state.get("last_alert", {}).get("date", "")[:7])
+        rate_now = snap["latest"]["rate"]
+        last = state.get("last_alert") or {}
         if gate.step(snap["latest"]["t"], sc["total"]):
             if send("monthly"):
-                state["last_alert"] = {"date": notify.kst_date(), "t": snap["latest"]["t"], "score": sc["total"], "rate": snap["latest"]["rate"]}
+                state["last_alert"] = {"date": notify.kst_date(), "t": snap["latest"]["t"], "score": sc["total"], "rate": rate_now}
             else:
                 gate.armed = True
+        elif follow_up_due(cfg, gate.armed, market_open, sc["total"], rate_now, last):
+            # 알림 뒤에도 점수가 계속 높은데 시세가 지난 알림보다 더 내려간 경우: 한 번 더 알린다
+            drop = (1 - rate_now / last["rate"]) * 100
+            subj = (f"[환전 알림] 지난 알림({last['date'][5:].replace('-', '/')})보다 {drop:.1f}% 더 내려갔습니다"
+                    f" · 1파운드 {rate_now:,.0f}원 · 월간 {sc['total']:.0f}점")
+            if send("monthly", subject=subj):
+                state["last_alert"] = {"date": notify.kst_date(), "t": snap["latest"]["t"], "score": sc["total"],
+                                       "rate": rate_now, "follow_up": True}
         state["armed"] = gate.armed
         # 일간 알림: 한국 날짜 기준 하루 한 번, 시장이 열려 있을 때만
         today = notify.kst_date()

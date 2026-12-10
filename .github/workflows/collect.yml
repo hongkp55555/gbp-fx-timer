@@ -2,7 +2,9 @@ name: 환율 수집 (매시간)
 
 on:
   schedule:
-    - cron: "7 * * * *"        # 매시 7분 (UTC). GitHub 사정에 따라 몇 분~수십 분 늦을 수 있음
+    # 매시 7분·37분 (UTC). GitHub 는 붐비는 시간에 예약 실행을 자주 늦추거나 건너뛰어서
+    # (실제로 평균 1.5시간 간격이었음) 30분마다 예약해 두어야 1시간 안팎 간격이 유지된다.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       test_email:

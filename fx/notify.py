@@ -177,16 +177,22 @@ def fetch_subscribers(api_url: str | None = None, key: str | None = None) -> tup
     import json
     import urllib.parse
     import urllib.request
-    try:
-        req = urllib.request.Request(f"{api_url}?action=list&key={urllib.parse.quote(key)}", headers={"User-Agent": "gbp-fx-timer"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        if not data.get("ok"):
-            return [], f"구독자 목록 거부됨: {data.get('error')}"
-        subs = [s for s in data.get("subscribers", []) if "@" in str(s.get("email", ""))]
-        return subs, None
-    except Exception as exc:
-        return [], f"구독자 목록 실패: {type(exc).__name__}: {str(exc)[:150]}"
+    import time
+    err = None
+    for attempt in range(3):  # Apps Script 는 가끔 일시 오류(5xx·시간 초과)를 낸다
+        if attempt:
+            time.sleep(5 * attempt)
+        try:
+            req = urllib.request.Request(f"{api_url}?action=list&key={urllib.parse.quote(key)}", headers={"User-Agent": "gbp-fx-timer"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if not data.get("ok"):
+                return [], f"구독자 목록 거부됨: {data.get('error')}"  # 키가 틀린 경우: 다시 시도해도 같다
+            subs = [s for s in data.get("subscribers", []) if "@" in str(s.get("email", ""))]
+            return subs, None
+        except Exception as exc:
+            err = f"구독자 목록 실패: {type(exc).__name__}: {str(exc)[:150]}"
+    return [], err
 
 
 def audience(kind: str, subs: list[dict]) -> list[dict]:
@@ -203,8 +209,12 @@ def audience(kind: str, subs: list[dict]) -> list[dict]:
     return out
 
 
-def send_alert(snapshot: dict, kind: str = "monthly", to: list[dict] | None = None, subject: str | None = None) -> int:
-    """알림 메일 발송. 사람마다 따로 보낸다(각자 수신 거부 링크가 달라서). 보낸 통수를 반환."""
+def send_alert(snapshot: dict, kind: str = "monthly", to: list[dict] | None = None, subject: str | None = None,
+               errors: list[str] | None = None) -> int:
+    """알림 메일 발송. 사람마다 따로 보낸다(각자 수신 거부 링크가 달라서). 보낸 통수를 반환.
+
+    한 사람에게 보내다 실패해도(주소 거부 등) 나머지에게는 계속 보내고, 실패는 errors 에 적는다.
+    """
     user = os.environ.get("GMAIL_USER")
     pw = os.environ.get("GMAIL_APP_PASSWORD")
     to = to if to is not None else [{"email": a, "unsub": None} for a in recipients()]
@@ -225,7 +235,14 @@ def send_alert(snapshot: dict, kind: str = "monthly", to: list[dict] | None = No
                 msg["List-Unsubscribe"] = f"<{r.get('unsub_direct') or r['unsub']}>"
             msg.attach(MIMEText(text, "plain", "utf-8"))
             msg.attach(MIMEText(html, "html", "utf-8"))
-            smtp.sendmail(user, [r["email"]], msg.as_string())
-            sent += 1
-    print(f"[mail] {kind} 발송 완료 → {sent}명")
+            try:
+                smtp.sendmail(user, [r["email"]], msg.as_string())
+                sent += 1
+            except smtplib.SMTPRecipientsRefused as exc:
+                masked = r["email"][:2] + "***@" + r["email"].split("@")[-1]  # 공개 페이지에 남으므로 주소를 가린다
+                code = next(iter(exc.recipients.values()), ("?",))[0]
+                print(f"[mail] {masked} 발송 실패 (SMTP {code})")
+                if errors is not None:
+                    errors.append(f"{masked} 발송 실패")
+    print(f"[mail] {kind} 발송 완료 → {sent}/{len(to)}명")
     return sent
